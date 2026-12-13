@@ -101,7 +101,8 @@ a:hover {
   align-items: center;
   justify-content: space-between;
   gap: 24px;
-  padding: 16px 0;
+  padding-top: 16px;
+  padding-bottom: 16px;
   flex-wrap: wrap;
 }
 
@@ -176,7 +177,8 @@ a:hover {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px 0;
+  padding-top: 12px;
+  padding-bottom: 12px;
   flex-wrap: wrap;
 }
 
@@ -306,6 +308,7 @@ a:hover {
   border: 1px solid transparent;
   cursor: pointer;
   line-height: 1.2;
+  white-space: nowrap;
   transition:
     background-color var(--dur-fast) var(--ease-standard),
     color var(--dur-fast) var(--ease-standard),
@@ -368,6 +371,30 @@ a:hover {
 .btn-sm {
   padding: 6px 12px;
   font-size: 13px;
+}
+
+.btn-icon {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.btn-icon svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.tx-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 /* Filters & Flairs */
@@ -660,7 +687,8 @@ td {
 }
 
 td {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 tbody tr {
@@ -901,12 +929,13 @@ th {
   }
 
   .header-inner {
-    padding: 12px 0;
+    padding-top: 12px;
+    padding-bottom: 12px;
     gap: 12px;
   }
 
   .main-nav {
-    gap: 14px;
+    gap: 6px 14px;
     width: 100%;
   }
 

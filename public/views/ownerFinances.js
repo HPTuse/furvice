@@ -238,9 +238,19 @@ export async function renderOwnerFinances({ root }) {
                           ? `<span class="muted" style="font-size:12px;">${esc(t.void_reason)}</span>`
                           : t.is_reservation_linked
                             ? `<span class="muted" style="font-size:12px;">Linked to Reservation #${t.linked_reservation_id}</span>`
-                            : `<div style="display:flex; gap:6px;">
-                                 <button type="button" class="btn btn-quiet btn-sm edit-tx-btn" data-id="${t.id}">Edit</button>
-                                 <button type="button" class="btn btn-danger btn-sm void-tx-btn" data-id="${t.id}">Void</button>
+                            : `<div class="tx-actions">
+                                 <button type="button" class="btn btn-quiet btn-icon edit-tx-btn" data-id="${t.id}" title="Edit transaction" aria-label="Edit transaction">
+                                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                     <path d="M12 20h9" />
+                                     <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z" />
+                                   </svg>
+                                 </button>
+                                 <button type="button" class="btn btn-danger btn-icon void-tx-btn" data-id="${t.id}" title="Void transaction" aria-label="Void transaction">
+                                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                     <circle cx="12" cy="12" r="9" />
+                                     <path d="m5.6 5.6 12.8 12.8" />
+                                   </svg>
+                                 </button>
                                </div>`}
                       </td>
                     </tr>

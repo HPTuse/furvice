@@ -102,7 +102,6 @@ function renderShell(pathname, contentHtml) {
     <footer class="site-footer">
       <div class="container footer-inner">
         <span>Furvice Platform — Hosting Hannya Cattery</span>
-        <span>Public inquiries are handled off-platform with the assigned co-owner. Prices are private.</span>
       </div>
     </footer>
   `;

@@ -1,0 +1,520 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { createAppServer } from '../server.js';
+import { addDaysIso, splitAmountEvenly, todayIso } from '../src/validators.js';
+
+let server;
+let baseUrl;
+let tempUploadsDir;
+
+async function api(method, urlPath, { body, cookie } = {}) {
+  const headers = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (cookie) headers.Cookie = cookie;
+
+  const res = await fetch(`${baseUrl}${urlPath}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  });
+
+  const text = await res.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = text;
+  }
+  return { status: res.status, headers: res.headers, data: json };
+}
+
+async function login(username, password) {
+  const res = await api('POST', '/api/auth/login', { body: { username, password } });
+  assert.equal(res.status, 200, `Expected login 200 for ${username}`);
+  const setCookie = res.headers.get('set-cookie');
+  assert.ok(setCookie && setCookie.includes('HttpOnly'), 'Session cookie must be HttpOnly');
+  return setCookie.split(';')[0];
+}
+
+before(async () => {
+  tempUploadsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'furvice-test-uploads-'));
+  server = createAppServer({ dbPath: ':memory:', uploadsDir: tempUploadsDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  baseUrl = `http://127.0.0.1:${addr.port}`;
+});
+
+after(async () => {
+  await server.closeAll();
+  fs.rmSync(tempUploadsDir, { recursive: true, force: true });
+});
+
+test('1. Auth, session persistence, role lock, co-owner & superuser isolation', async () => {
+  // Unauthenticated access blocked
+  const unauthFin = await api('GET', '/api/owner/finances/summary');
+  assert.equal(unauthFin.status, 401);
+  const unauthAdmin = await api('GET', '/api/admin/owners');
+  assert.equal(unauthAdmin.status, 401);
+
+  // Invalid password rejected
+  const badLogin = await api('POST', '/api/auth/login', { body: { username: 'hannah', password: 'wrong' } });
+  assert.equal(badLogin.status, 401);
+
+  const hannahCookie = await login('hannah', 'hannya2026');
+  const claireCookie = await login('claire', 'hannya2026');
+  const adminCookie = await login('admin', 'admin2026');
+
+  // Role escalation denied
+  const roleChange = await api('PATCH', '/api/owner/settings', {
+    cookie: hannahCookie,
+    body: { role: 'superuser' }
+  });
+  assert.equal(roleChange.status, 403);
+
+  // Owner cannot hit admin endpoints
+  const ownerAdmin = await api('GET', '/api/admin/owners', { cookie: hannahCookie });
+  assert.equal(ownerAdmin.status, 403);
+
+  // Superuser blocked from ALL owner-private routes (finances, cats, reservations, reminders)
+  for (const route of [
+    '/api/owner/finances/summary',
+    '/api/owner/finances/transactions',
+    '/api/owner/finances/profitability',
+    '/api/owner/cats',
+    '/api/owner/reservations',
+    '/api/owner/reminders'
+  ]) {
+    const r = await api('GET', route, { cookie: adminCookie });
+    assert.equal(r.status, 403, `Superuser must get 403 on ${route}`);
+  }
+
+  // Superuser CAN list & create co-owner accounts
+  const listOwners = await api('GET', '/api/admin/owners', { cookie: adminCookie });
+  assert.equal(listOwners.status, 200);
+  assert.ok(listOwners.data.accounts.some((a) => a.username === 'hannah'));
+
+  // Cross-owner isolation: Claire cannot read/edit Hannah's cats or pass Hannah's breed_id/litter_id
+  const hannahCats = await api('GET', '/api/owner/cats', { cookie: hannahCookie });
+  const mochi = hannahCats.data.cats.find((c) => c.name === 'Mochi');
+  assert.ok(mochi);
+
+  const claireEditMochi = await api('PATCH', `/api/owner/cats/${mochi.id}`, {
+    cookie: claireCookie,
+    body: { color: 'Tampered' }
+  });
+  assert.equal(claireEditMochi.status, 404);
+
+  const claireCreateUsingHannahBreed = await api('POST', '/api/owner/cats', {
+    cookie: claireCookie,
+    body: {
+      name: 'Intruder',
+      breed_id: mochi.breed_id,
+      birth_date: addDaysIso(todayIso(), -60),
+      vaccination_summary: 'None'
+    }
+  });
+  assert.equal(claireCreateUsingHannahBreed.status, 404);
+});
+
+test('2. Public catalog privacy, status filters, and price-excluded cat export', async () => {
+  // Default public catalog returns Available + Reserved only, hides price_php & medical_notes
+  const pubDefault = await api('GET', '/api/public/kittens');
+  assert.equal(pubDefault.status, 200);
+  assert.ok(pubDefault.data.kittens.length >= 4);
+  for (const k of pubDefault.data.kittens) {
+    assert.ok(['Available', 'Reserved'].includes(k.status), `Unexpected default status ${k.status}`);
+    assert.equal('price_php' in k, false, 'Public listing must never expose price_php');
+    assert.equal('medical_notes' in k, false, 'Public listing must never expose medical_notes');
+  }
+
+  // Filter for Rehomed & Adult works
+  const pubRehomed = await api('GET', '/api/public/kittens?status=Rehomed');
+  assert.equal(pubRehomed.status, 200);
+  assert.ok(pubRehomed.data.kittens.some((k) => k.name === 'Taro' && k.status === 'Rehomed'));
+
+  const pubAdult = await api('GET', '/api/public/kittens?status=Adult');
+  assert.equal(pubAdult.status, 200);
+  assert.ok(pubAdult.data.kittens.some((k) => k.name === 'Sora' && k.status === 'Adult'));
+
+  // Detail endpoint hides price_php & medical_notes
+  const mochiPub = pubDefault.data.kittens.find((k) => k.name === 'Mochi');
+  const detail = await api('GET', `/api/public/kittens/${mochiPub.id}`);
+  assert.equal(detail.status, 200);
+  assert.equal('price_php' in detail.data.kitten, false);
+  assert.equal('medical_notes' in detail.data.kitten, false);
+
+  // Owner export excludes price_php and medical_notes
+  const hannahCookie = await login('hannah', 'hannya2026');
+  const exp = await api('GET', `/api/owner/cats/${mochiPub.id}/export`, { cookie: hannahCookie });
+  assert.equal(exp.status, 200);
+  assert.equal('price_php' in exp.data.export, false);
+  assert.equal('medical_notes' in exp.data.export, false);
+  assert.equal(exp.data.export.name, 'Mochi');
+});
+
+test('3. Cat, breed, health log, and file upload restrictions', async () => {
+  const hannahCookie = await login('hannah', 'hannya2026');
+  const today = todayIso();
+
+  // Case-insensitive duplicate breed rejected
+  const dupBreed = await api('POST', '/api/owner/breeds', {
+    cookie: hannahCookie,
+    body: { name: 'mUnChKiN' }
+  });
+  assert.equal(dupBreed.status, 409);
+
+  // Add new custom breed (dynamic flair)
+  const newBreed = await api('POST', '/api/owner/breeds', {
+    cookie: hannahCookie,
+    body: { name: 'Maine Coon' }
+  });
+  assert.equal(newBreed.status, 201);
+
+  // Invalid calendar date (2026-02-30) and future birth date rejected
+  const badDate = await api('POST', '/api/owner/cats', {
+    cookie: hannahCookie,
+    body: {
+      name: 'GhostCat',
+      breed_id: newBreed.data.breed.id,
+      birth_date: '2026-02-30',
+      vaccination_summary: 'Pending'
+    }
+  });
+  assert.equal(badDate.status, 400);
+
+  const futureDate = await api('POST', '/api/owner/cats', {
+    cookie: hannahCookie,
+    body: {
+      name: 'FutureCat',
+      breed_id: newBreed.data.breed.id,
+      birth_date: addDaysIso(today, 2),
+      vaccination_summary: 'Pending'
+    }
+  });
+  assert.equal(futureDate.status, 400);
+
+  const catsRes = await api('GET', '/api/owner/cats', { cookie: hannahCookie });
+  const mochi = catsRes.data.cats.find((c) => c.name === 'Mochi');
+  const sora = catsRes.data.cats.find((c) => c.name === 'Sora');
+
+  // Cat cannot be its own parent; parent must be older
+  const selfParent = await api('PATCH', `/api/owner/cats/${mochi.id}`, {
+    cookie: hannahCookie,
+    body: { mother_id: mochi.id }
+  });
+  assert.equal(selfParent.status, 400);
+
+  const youngerParent = await api('PATCH', `/api/owner/cats/${sora.id}`, {
+    cookie: hannahCookie,
+    body: { mother_id: mochi.id }
+  });
+  assert.equal(youngerParent.status, 400);
+
+  // Health log cannot be before birth, in future, or carry weight
+  const beforeBirthLog = await api('POST', `/api/owner/cats/${mochi.id}/health`, {
+    cookie: hannahCookie,
+    body: {
+      log_type: 'Vaccination',
+      title: 'Impossible early shot',
+      administered_date: addDaysIso(mochi.birth_date, -1)
+    }
+  });
+  assert.equal(beforeBirthLog.status, 400);
+
+  const weightLog = await api('POST', `/api/owner/cats/${mochi.id}/health`, {
+    cookie: hannahCookie,
+    body: {
+      log_type: 'Vet Checkup',
+      title: 'Weight',
+      administered_date: today,
+      weight_kg: 1.2
+    }
+  });
+  assert.equal(weightLog.status, 400);
+
+  // File upload spoofing (.jpg with HTML bytes), oversized (>5MB), path traversal, and real PNG magic bytes
+  const spoofedUpload = await api('POST', `/api/owner/cats/${mochi.id}/photo`, {
+    cookie: hannahCookie,
+    body: {
+      filename: 'fake.jpg',
+      data_base64: Buffer.from('<html>not an image</html>').toString('base64')
+    }
+  });
+  assert.equal(spoofedUpload.status, 400);
+
+  const over5Mb = await api('POST', `/api/owner/cats/${mochi.id}/photo`, {
+    cookie: hannahCookie,
+    body: {
+      filename: 'huge.png',
+      data_base64: Buffer.alloc(5 * 1024 * 1024 + 100, 0x41).toString('base64')
+    }
+  });
+  assert.equal(over5Mb.status, 413);
+
+  const validPng = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52
+  ]);
+  const goodUpload = await api('POST', `/api/owner/cats/${mochi.id}/photo`, {
+    cookie: hannahCookie,
+    body: {
+      filename: 'real.png',
+      data_base64: validPng.toString('base64')
+    }
+  });
+  assert.equal(goodUpload.status, 200);
+  assert.ok(goodUpload.data.photo_path.startsWith('/uploads/'));
+
+  const traversalStatus = await new Promise((resolve, reject) => {
+    const u = new URL(baseUrl);
+    const req = http.request({
+      hostname: u.hostname,
+      port: u.port,
+      method: 'GET',
+      path: '/uploads/../../package.json'
+    }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(traversalStatus, 403);
+
+  // Clean uploaded test photo back to placeholder
+  const delPhoto = await api('DELETE', `/api/owner/cats/${mochi.id}/photo`, { cookie: hannahCookie });
+  assert.equal(delPhoto.status, 200);
+});
+
+test('4. Reservations, payments, verify, void, complete handover, and refund-cancel', async () => {
+  const hannahCookie = await login('hannah', 'hannya2026');
+  const today = todayIso();
+
+  const catsRes = await api('GET', '/api/owner/cats', { cookie: hannahCookie });
+  const mochi = catsRes.data.cats.find((c) => c.name === 'Mochi');
+  const yuzu = catsRes.data.cats.find((c) => c.name === 'Yuzu');
+  const sora = catsRes.data.cats.find((c) => c.name === 'Sora');
+  const boba = catsRes.data.cats.find((c) => c.name === 'Boba');
+
+  // Cannot reserve Reserved or Adult cats
+  const resReserved = await api('POST', '/api/owner/reservations', {
+    cookie: hannahCookie,
+    body: { cat_id: yuzu.id, buyer_name: 'Buyer X' }
+  });
+  assert.equal(resReserved.status, 409);
+
+  const resAdult = await api('POST', '/api/owner/reservations', {
+    cookie: hannahCookie,
+    body: { cat_id: sora.id, buyer_name: 'Buyer X' }
+  });
+  assert.equal(resAdult.status, 409);
+
+  // One buyer can reserve multiple Available kittens (Mochi + Boba) without buyer contact
+  const resMochi = await api('POST', '/api/owner/reservations', {
+    cookie: hannahCookie,
+    body: {
+      cat_id: mochi.id,
+      buyer_name: 'Lia Santos',
+      agreed_price_php: 18500,
+      reservation_fee_php: 4500,
+      payment_plan: 'Installment'
+    }
+  });
+  assert.equal(resMochi.status, 201);
+  const resId = resMochi.data.reservation.id;
+  assert.equal(resMochi.data.reservation.remaining_balance_php, 18500);
+
+  // Price locked on Confirmed reservation
+  const mutatePrice = await api('PATCH', `/api/owner/cats/${mochi.id}`, {
+    cookie: hannahCookie,
+    body: { price_php: 25000 }
+  });
+  assert.equal(mutatePrice.status, 409);
+
+  // Log payment exceeding balance rejected; negative rejected
+  const overPay = await api('POST', `/api/owner/reservations/${resId}/payments`, {
+    cookie: hannahCookie,
+    body: { payment_kind: 'Full Balance', amount_php: 19000, payment_method: 'GCash', paid_date: today }
+  });
+  assert.equal(overPay.status, 400);
+
+  const negPay = await api('POST', `/api/owner/reservations/${resId}/payments`, {
+    cookie: hannahCookie,
+    body: { payment_kind: 'Installment', amount_php: -500, payment_method: 'Cash', paid_date: today }
+  });
+  assert.equal(negPay.status, 400);
+
+  // Log ₱4,500 reservation fee and verify once (second verify -> 409)
+  const p1 = await api('POST', `/api/owner/reservations/${resId}/payments`, {
+    cookie: hannahCookie,
+    body: { payment_kind: 'Reservation Fee', amount_php: 4500, payment_method: 'GCash', paid_date: today }
+  });
+  assert.equal(p1.status, 201);
+  const paymentId = p1.data.payment_id;
+
+  const v1 = await api('POST', `/api/owner/reservations/${resId}/payments/${paymentId}/verify`, {
+    cookie: hannahCookie,
+    body: {}
+  });
+  assert.equal(v1.status, 200);
+  assert.equal(v1.data.reservation.verified_paid_php, 4500);
+  assert.equal(v1.data.reservation.remaining_balance_php, 14000);
+  const linkedTxId = v1.data.linked_transaction_id;
+
+  const v2 = await api('POST', `/api/owner/reservations/${resId}/payments/${paymentId}/verify`, {
+    cookie: hannahCookie,
+    body: {}
+  });
+  assert.equal(v2.status, 409);
+
+  // Direct edit/void of reservation-linked transaction in Finances blocked with 409
+  const directVoid = await api('DELETE', `/api/owner/finances/transactions/${linkedTxId}`, {
+    cookie: hannahCookie,
+    body: { reason: 'Should fail' }
+  });
+  assert.equal(directVoid.status, 409);
+
+  // Refund & Cancel creates Refund expense, restores Mochi to Available, blocks double refund
+  const beforeSummary = await api('GET', '/api/owner/finances/summary', { cookie: hannahCookie });
+  const cancelRes = await api('POST', `/api/owner/reservations/${resId}/refund-cancel`, {
+    cookie: hannahCookie,
+    body: { reason: 'Buyer backed out', payment_method: 'GCash' }
+  });
+  assert.equal(cancelRes.status, 200);
+  assert.equal(cancelRes.data.refunded_amount_php, 4500);
+  assert.equal(cancelRes.data.reservation.status, 'Cancelled');
+
+  const afterSummary = await api('GET', '/api/owner/finances/summary', { cookie: hannahCookie });
+  assert.equal(afterSummary.data.current_balance_php, beforeSummary.data.current_balance_php - 4500);
+
+  const doubleCancel = await api('POST', `/api/owner/reservations/${resId}/refund-cancel`, {
+    cookie: hannahCookie,
+    body: {}
+  });
+  assert.equal(doubleCancel.status, 409);
+
+  // Now reserve Boba (same buyer, multiple kittens) and test Void Payment + Complete Handover
+  const resBoba = await api('POST', '/api/owner/reservations', {
+    cookie: hannahCookie,
+    body: {
+      cat_id: boba.id,
+      buyer_name: 'Lia Santos',
+      agreed_price_php: 21000,
+      reservation_fee_php: 3000,
+      log_initial_fee_paid: true,
+      verify_initial_fee: true,
+      release_date: today
+    }
+  });
+  assert.equal(resBoba.status, 201);
+  const bobaResId = resBoba.data.reservation.id;
+  const bobaPaymentId = resBoba.data.reservation.payments[0].id;
+
+  // Void that payment in Reservations -> voids linked tx & restores balance to 21000
+  const voidPay = await api('DELETE', `/api/owner/reservations/${bobaResId}/payments/${bobaPaymentId}`, {
+    cookie: hannahCookie,
+    body: { reason: 'Wrong transfer reference' }
+  });
+  assert.equal(voidPay.status, 200);
+  assert.equal(voidPay.data.reservation.verified_paid_php, 0);
+  assert.equal(voidPay.data.reservation.remaining_balance_php, 21000);
+
+  // Complete Handover transitions reservation -> Completed and cat -> Rehomed
+  const complete = await api('POST', `/api/owner/reservations/${bobaResId}/complete`, {
+    cookie: hannahCookie,
+    body: { release_date: today }
+  });
+  assert.equal(complete.status, 200);
+  assert.equal(complete.data.reservation.status, 'Completed');
+  assert.equal(complete.data.reservation.cat_status, 'Rehomed');
+});
+
+test('5. Finances: centavo splitting, negative balance/profit, duplicate guard, audit log & live reminders', async () => {
+  // Verify exact centavo split helper on odd amount
+  const split = splitAmountEvenly(400, 3);
+  assert.deepEqual(split, [133.34, 133.33, 133.33]);
+  assert.equal(split.reduce((a, b) => a + b, 0), 400);
+
+  const claireCookie = await login('claire', 'hannya2026');
+  const today = todayIso();
+
+  // Claire currently has balance -3200 (negative profit allowed). Add a 400 Activity expense across her 2 kittens
+  const claireCats = await api('GET', '/api/owner/cats', { cookie: claireCookie });
+  const catIds = claireCats.data.cats.map((c) => c.id);
+  assert.equal(catIds.length, 2);
+
+  // Zero/negative amount rejected
+  const badAmt = await api('POST', '/api/owner/finances/transactions', {
+    cookie: claireCookie,
+    body: { tx_type: 'Expense', amount_php: 0, category: 'Potty Litter', payment_method: 'Cash', tx_date: today }
+  });
+  assert.equal(badAmt.status, 400);
+
+  const actTx = await api('POST', '/api/owner/finances/transactions', {
+    cookie: claireCookie,
+    body: {
+      tx_type: 'Expense',
+      amount_php: 400,
+      category: 'Potty Litter',
+      payment_method: 'GCash',
+      tx_date: today,
+      description: 'Shared litter test',
+      grouping_mode: 'Activity',
+      activity_label: 'Potty Litter',
+      cat_ids: catIds
+    }
+  });
+  assert.equal(actTx.status, 201);
+  assert.equal(actTx.data.transaction.allocations.length, 2);
+
+  // Rapid duplicate blocked with 409
+  const dupTx = await api('POST', '/api/owner/finances/transactions', {
+    cookie: claireCookie,
+    body: {
+      tx_type: 'Expense',
+      amount_php: 400,
+      category: 'Potty Litter',
+      payment_method: 'GCash',
+      tx_date: today,
+      description: 'Shared litter test',
+      grouping_mode: 'Activity',
+      activity_label: 'Potty Litter',
+      cat_ids: catIds
+    }
+  });
+  assert.equal(dupTx.status, 409);
+
+  // Edit transaction -> audit log captures before & after
+  const txId = actTx.data.transaction.id;
+  const editTx = await api('PATCH', `/api/owner/finances/transactions/${txId}`, {
+    cookie: claireCookie,
+    body: { amount_php: 500 }
+  });
+  assert.equal(editTx.status, 200);
+
+  const auditRes = await api('GET', '/api/owner/finances/audit', { cookie: claireCookie });
+  assert.equal(auditRes.status, 200);
+  const updateLog = auditRes.data.audit_logs.find((l) => l.entity_id === txId && l.action === 'UPDATE');
+  assert.ok(updateLog);
+  assert.equal(JSON.parse(updateLog.before_json).amount_php, 400);
+  assert.equal(JSON.parse(updateLog.after_json).amount_php, 500);
+
+  // Per-litter profitability reflects Claire's 3200 + 500 = 3700 negative net profit accurately
+  const prof = await api('GET', '/api/owner/finances/profitability', { cookie: claireCookie });
+  assert.equal(prof.status, 200);
+  assert.equal(prof.data.litters[0].total_costs_php, 3700);
+  assert.equal(prof.data.litters[0].net_profit_php, -3700);
+
+  // Hannah's live reminders include health due/overdue, weekly unpaid (>7 days), food refill (>14 days), and upcoming release
+  const hannahCookie = await login('hannah', 'hannya2026');
+  const rem = await api('GET', '/api/owner/reminders', { cookie: hannahCookie });
+  assert.equal(rem.status, 200);
+  assert.ok(rem.data.health.length >= 2, 'Expected due/overdue health reminders');
+  assert.ok(rem.data.unpaid_reservations.some((u) => u.cat_name === 'Yuzu' && u.week_number >= 1));
+  assert.ok(rem.data.supply_refills.some((s) => s.supply === 'Cat Food'));
+  assert.ok(rem.data.upcoming_releases.some((r) => r.cat_name === 'Yuzu'));
+});

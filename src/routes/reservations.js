@@ -1,0 +1,659 @@
+import { requireOwner } from '../auth.js';
+import { logAudit, withTransaction } from '../db.js';
+import { readJsonBody, sendError, sendJson } from '../http.js';
+import {
+  VALID_PAYMENT_KINDS,
+  VALID_PAYMENT_METHODS,
+  cleanText,
+  daysBetween,
+  isValidIsoDate,
+  roundMoney,
+  todayIso
+} from '../validators.js';
+
+function mapPaymentKindToCategory(kind) {
+  if (kind === 'Reservation Fee') return 'Reservation Fee';
+  if (kind === 'Full Balance') return 'Full Payment';
+  return 'Installment';
+}
+
+function enrichReservation(db, resRow, minDays, refToday) {
+  const payments = db.prepare(`
+    SELECT * FROM reservation_payments
+    WHERE reservation_id = ?
+    ORDER BY paid_date ASC, id ASC
+  `).all(resRow.id);
+
+  let verifiedPaid = 0;
+  let pendingPaid = 0;
+  for (const p of payments) {
+    if (p.is_void === 1) continue;
+    if (p.verified === 1) verifiedPaid += p.amount_php;
+    else pendingPaid += p.amount_php;
+  }
+
+  verifiedPaid = roundMoney(verifiedPaid);
+  pendingPaid = roundMoney(pendingPaid);
+  const totalLogged = roundMoney(verifiedPaid + pendingPaid);
+  const remainingBalance = roundMoney(Math.max(0, resRow.agreed_price_php - verifiedPaid));
+  const ageDays = daysBetween(resRow.cat_birth_date, refToday);
+
+  return {
+    ...resRow,
+    payments,
+    verified_paid_php: verifiedPaid,
+    pending_paid_php: pendingPaid,
+    total_active_logged_php: totalLogged,
+    remaining_balance_php: remainingBalance,
+    paid_in_full: remainingBalance === 0 && resRow.agreed_price_php >= 0,
+    days_since_reserved: Math.max(0, daysBetween(resRow.reserved_at, refToday)),
+    cat_age_days: ageDays,
+    release_ready: ageDays >= minDays
+  };
+}
+
+function verifyPaymentInTx(db, ownerId, resRow, payment, nowIso) {
+  const cat = db.prepare('SELECT id, name, litter_id FROM cats WHERE id = ? AND owner_id = ?').get(resRow.cat_id, ownerId);
+  const txCategory = mapPaymentKindToCategory(payment.payment_kind);
+  const desc = `${payment.payment_kind} for ${cat ? cat.name : 'Kitten'} (${resRow.buyer_name})`;
+
+  const txRes = db.prepare(`
+    INSERT INTO transactions (
+      owner_id, tx_type, amount_php, category, payment_method, tx_date,
+      description, grouping_mode, litter_id, activity_label, cat_id,
+      is_void, void_reason, created_at, updated_at
+    ) VALUES (?, 'Income', ?, ?, ?, ?, ?, 'None', ?, '', ?, 0, '', ?, ?)
+  `).run(
+    ownerId,
+    payment.amount_php,
+    txCategory,
+    payment.payment_method,
+    payment.paid_date,
+    desc,
+    cat ? cat.litter_id : null,
+    resRow.cat_id,
+    nowIso,
+    nowIso
+  );
+
+  const txId = Number(txRes.lastInsertRowid);
+  db.prepare(`
+    UPDATE reservation_payments
+    SET verified = 1, verified_at = ?, linked_transaction_id = ?
+    WHERE id = ? AND owner_id = ?
+  `).run(nowIso, txId, payment.id, ownerId);
+
+  logAudit(db, {
+    ownerId,
+    entityType: 'reservation_payment',
+    entityId: payment.id,
+    action: 'VERIFY_PAYMENT',
+    afterObj: { reservation_id: resRow.id, amount_php: payment.amount_php, linked_transaction_id: txId }
+  });
+
+  return txId;
+}
+
+export function registerReservationRoutes(router) {
+  router.add('GET', '/api/owner/reservations', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const rows = ctx.db.prepare(`
+      SELECT
+        r.*,
+        c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
+        c.litter_id, b.name AS breed_name
+      FROM reservations r
+      JOIN cats c ON c.id = r.cat_id
+      JOIN breeds b ON b.id = c.breed_id
+      WHERE r.owner_id = ?
+      ORDER BY CASE r.status WHEN 'Confirmed' THEN 0 WHEN 'Completed' THEN 1 ELSE 2 END, r.id DESC
+    `).all(ctx.user.id);
+
+    const refToday = todayIso();
+    sendJson(ctx.res, 200, {
+      reservations: rows.map((r) => enrichReservation(ctx.db, r, ctx.user.rehoming_min_days, refToday))
+    });
+  });
+
+  router.add('POST', '/api/owner/reservations', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const body = await readJsonBody(ctx.req);
+
+    const catId = Number(body.cat_id);
+    const buyerName = cleanText(body.buyer_name, 100);
+    const buyerContact = cleanText(body.buyer_contact, 120);
+    const paymentPlan = body.payment_plan === 'Full' ? 'Full' : 'Installment';
+    const reservedAt = body.reserved_at ? cleanText(body.reserved_at, 20) : todayIso();
+    const releaseDate = body.release_date ? cleanText(body.release_date, 20) : null;
+    const releaseTime = cleanText(body.release_time, 40);
+    const meetupLocation = cleanText(body.meetup_location, 160);
+    const meetupNotes = cleanText(body.meetup_notes, 400);
+
+    if (!Number.isInteger(catId) || !buyerName) {
+      return sendError(ctx.res, 400, 'An available kitten and buyer name are required.');
+    }
+    if (!isValidIsoDate(reservedAt) || reservedAt > todayIso()) {
+      return sendError(ctx.res, 400, 'Reserved date must be a valid date on or before today.');
+    }
+
+    const cat = ctx.db.prepare('SELECT * FROM cats WHERE id = ? AND owner_id = ?').get(catId, ctx.user.id);
+    if (!cat) return sendError(ctx.res, 404, 'Cat profile not found in your records.');
+    if (cat.status !== 'Available') {
+      return sendError(ctx.res, 409, `Cannot reserve "${cat.name}" because status is ${cat.status}.`);
+    }
+
+    const existingActive = ctx.db.prepare(`
+      SELECT id FROM reservations WHERE cat_id = ? AND status = 'Confirmed'
+    `).get(catId);
+    if (existingActive) {
+      return sendError(ctx.res, 409, 'This kitten already has an active confirmed reservation.');
+    }
+
+    const rawPrice = body.agreed_price_php !== undefined && body.agreed_price_php !== '' && body.agreed_price_php !== null
+      ? body.agreed_price_php
+      : cat.price_php;
+    const agreedPrice = roundMoney(rawPrice);
+    if (!Number.isFinite(agreedPrice) || agreedPrice < 0) {
+      return sendError(ctx.res, 400, 'Agreed price must be zero or positive.');
+    }
+
+    const rawFee = body.reservation_fee_php !== undefined && body.reservation_fee_php !== '' && body.reservation_fee_php !== null
+      ? body.reservation_fee_php
+      : Math.min(3000, agreedPrice);
+    const reservationFee = roundMoney(rawFee);
+    if (!Number.isFinite(reservationFee) || reservationFee < 0 || reservationFee > agreedPrice) {
+      return sendError(ctx.res, 400, 'Reservation fee must be between ₱0 and the agreed price.');
+    }
+
+    if (releaseDate !== null) {
+      if (!isValidIsoDate(releaseDate)) return sendError(ctx.res, 400, 'Invalid release date.');
+      if (releaseDate < cat.birth_date || releaseDate < reservedAt) {
+        return sendError(ctx.res, 400, 'Release date cannot be before birth date or reservation date.');
+      }
+      if (ctx.user.strict_rehoming_age === 1 && daysBetween(cat.birth_date, releaseDate) < ctx.user.rehoming_min_days) {
+        return sendError(
+          ctx.res,
+          400,
+          `Release date is before the ${ctx.user.rehoming_min_days}-day minimum rehoming age.`
+        );
+      }
+    }
+
+    const logInitialFee = Boolean(body.log_initial_fee_paid && reservationFee > 0);
+    const verifyInitialFee = Boolean(body.verify_initial_fee && logInitialFee);
+    const initialMethod = cleanText(body.payment_method, 32) || 'GCash';
+    if (logInitialFee && !VALID_PAYMENT_METHODS.includes(initialMethod)) {
+      return sendError(ctx.res, 400, 'Invalid payment method.');
+    }
+
+    const createdId = withTransaction(ctx.db, () => {
+      const now = new Date().toISOString();
+      const resInsert = ctx.db.prepare(`
+        INSERT INTO reservations (
+          owner_id, cat_id, buyer_name, buyer_contact, agreed_price_php, reservation_fee_php,
+          payment_plan, status, reserved_at, release_date, release_time, meetup_location,
+          meetup_notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Confirmed', ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        ctx.user.id,
+        catId,
+        buyerName,
+        buyerContact,
+        agreedPrice,
+        reservationFee,
+        paymentPlan,
+        reservedAt,
+        releaseDate,
+        releaseTime,
+        meetupLocation,
+        meetupNotes,
+        now,
+        now
+      );
+
+      const newResId = Number(resInsert.lastInsertRowid);
+      ctx.db.prepare('UPDATE cats SET status = ?, price_php = ?, updated_at = ? WHERE id = ? AND owner_id = ?')
+        .run('Reserved', agreedPrice, now, catId, ctx.user.id);
+
+      logAudit(ctx.db, {
+        ownerId: ctx.user.id,
+        entityType: 'reservation',
+        entityId: newResId,
+        action: 'CREATE',
+        afterObj: { cat_id: catId, buyer_name: buyerName, agreed_price_php: agreedPrice, reservation_fee_php: reservationFee }
+      });
+
+      if (logInitialFee) {
+        const payRes = ctx.db.prepare(`
+          INSERT INTO reservation_payments (
+            reservation_id, owner_id, payment_kind, amount_php, payment_method,
+            paid_date, verified, notes, created_at
+          ) VALUES (?, ?, 'Reservation Fee', ?, ?, ?, 0, 'Initial reservation fee', ?)
+        `).run(newResId, ctx.user.id, reservationFee, initialMethod, reservedAt, now);
+
+        if (verifyInitialFee) {
+          const payment = ctx.db.prepare('SELECT * FROM reservation_payments WHERE id = ?').get(payRes.lastInsertRowid);
+          const freshRes = ctx.db.prepare('SELECT * FROM reservations WHERE id = ?').get(newResId);
+          verifyPaymentInTx(ctx.db, ctx.user.id, freshRes, payment, now);
+        }
+      }
+
+      return newResId;
+    });
+
+    const row = ctx.db.prepare(`
+      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.litter_id, b.name AS breed_name
+      FROM reservations r
+      JOIN cats c ON c.id = r.cat_id
+      JOIN breeds b ON b.id = c.breed_id
+      WHERE r.id = ?
+    `).get(createdId);
+
+    sendJson(ctx.res, 201, { reservation: enrichReservation(ctx.db, row, ctx.user.rehoming_min_days, todayIso()) });
+  });
+
+  router.add('PATCH', '/api/owner/reservations/:id/schedule', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const id = Number(ctx.params.id);
+    if (!Number.isInteger(id)) return sendError(ctx.res, 400, 'Invalid reservation ID.');
+
+    const resRow = ctx.db.prepare(`
+      SELECT r.*, c.birth_date AS cat_birth_date
+      FROM reservations r
+      JOIN cats c ON c.id = r.cat_id
+      WHERE r.id = ? AND r.owner_id = ?
+    `).get(id, ctx.user.id);
+    if (!resRow) return sendError(ctx.res, 404, 'Reservation not found.');
+    if (resRow.status !== 'Confirmed') {
+      return sendError(ctx.res, 409, 'Only active confirmed reservations can be scheduled.');
+    }
+
+    const body = await readJsonBody(ctx.req);
+    const releaseDate = cleanText(body.release_date, 20);
+    if (!releaseDate || !isValidIsoDate(releaseDate)) {
+      return sendError(ctx.res, 400, 'A valid release date (YYYY-MM-DD) is required when scheduling handover.');
+    }
+    if (releaseDate < resRow.cat_birth_date || releaseDate < resRow.reserved_at) {
+      return sendError(ctx.res, 400, 'Release date cannot be before birth date or reservation date.');
+    }
+    if (ctx.user.strict_rehoming_age === 1 && daysBetween(resRow.cat_birth_date, releaseDate) < ctx.user.rehoming_min_days) {
+      return sendError(
+        ctx.res,
+        400,
+        `Release date violates your ${ctx.user.rehoming_min_days}-day minimum rehoming age setting.`
+      );
+    }
+
+    const releaseTime = body.release_time !== undefined ? cleanText(body.release_time, 40) : resRow.release_time;
+    const meetupLocation = body.meetup_location !== undefined ? cleanText(body.meetup_location, 160) : resRow.meetup_location;
+    const meetupNotes = body.meetup_notes !== undefined ? cleanText(body.meetup_notes, 400) : resRow.meetup_notes;
+
+    ctx.db.prepare(`
+      UPDATE reservations
+      SET release_date = ?, release_time = ?, meetup_location = ?, meetup_notes = ?, updated_at = ?
+      WHERE id = ? AND owner_id = ?
+    `).run(releaseDate, releaseTime, meetupLocation, meetupNotes, new Date().toISOString(), id, ctx.user.id);
+
+    logAudit(ctx.db, {
+      ownerId: ctx.user.id,
+      entityType: 'reservation',
+      entityId: id,
+      action: 'UPDATE',
+      beforeObj: { release_date: resRow.release_date, release_time: resRow.release_time, meetup_location: resRow.meetup_location },
+      afterObj: { release_date: releaseDate, release_time: releaseTime, meetup_location: meetupLocation }
+    });
+
+    const updated = ctx.db.prepare(`
+      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.litter_id, b.name AS breed_name
+      FROM reservations r
+      JOIN cats c ON c.id = r.cat_id
+      JOIN breeds b ON b.id = c.breed_id
+      WHERE r.id = ?
+    `).get(id);
+
+    sendJson(ctx.res, 200, { reservation: enrichReservation(ctx.db, updated, ctx.user.rehoming_min_days, todayIso()) });
+  });
+
+  router.add('POST', '/api/owner/reservations/:id/payments', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const id = Number(ctx.params.id);
+    if (!Number.isInteger(id)) return sendError(ctx.res, 400, 'Invalid reservation ID.');
+
+    const resRow = ctx.db.prepare('SELECT * FROM reservations WHERE id = ? AND owner_id = ?').get(id, ctx.user.id);
+    if (!resRow) return sendError(ctx.res, 404, 'Reservation not found.');
+    if (resRow.status !== 'Confirmed') {
+      return sendError(ctx.res, 409, 'Payments can only be logged on Confirmed reservations.');
+    }
+
+    const body = await readJsonBody(ctx.req);
+    const paymentKind = cleanText(body.payment_kind, 32) || 'Installment';
+    const paymentMethod = cleanText(body.payment_method, 32) || 'GCash';
+    const amountPhp = roundMoney(body.amount_php);
+    const paidDate = body.paid_date ? cleanText(body.paid_date, 20) : todayIso();
+    const notes = cleanText(body.notes, 240);
+
+    if (!VALID_PAYMENT_KINDS.includes(paymentKind)) {
+      return sendError(ctx.res, 400, 'Invalid payment kind.');
+    }
+    if (!VALID_PAYMENT_METHODS.includes(paymentMethod)) {
+      return sendError(ctx.res, 400, 'Invalid payment method.');
+    }
+    if (!Number.isFinite(amountPhp) || amountPhp <= 0) {
+      return sendError(ctx.res, 400, 'Payment amount must be strictly greater than zero.');
+    }
+    if (!isValidIsoDate(paidDate) || paidDate > todayIso()) {
+      return sendError(ctx.res, 400, 'Paid date must be a valid date on or before today.');
+    }
+
+    const existingSumRow = ctx.db.prepare(`
+      SELECT COALESCE(SUM(amount_php), 0) AS logged_total
+      FROM reservation_payments
+      WHERE reservation_id = ? AND is_void = 0
+    `).get(id);
+
+    const loggedTotal = roundMoney(existingSumRow.logged_total);
+    if (roundMoney(loggedTotal + amountPhp) > roundMoney(resRow.agreed_price_php)) {
+      return sendError(
+        ctx.res,
+        400,
+        `Payment exceeds remaining balance (₱${roundMoney(resRow.agreed_price_php - loggedTotal).toFixed(2)} left).`
+      );
+    }
+
+    const paymentId = withTransaction(ctx.db, () => {
+      const now = new Date().toISOString();
+      const ins = ctx.db.prepare(`
+        INSERT INTO reservation_payments (
+          reservation_id, owner_id, payment_kind, amount_php, payment_method,
+          paid_date, verified, notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+      `).run(id, ctx.user.id, paymentKind, amountPhp, paymentMethod, paidDate, notes, now);
+
+      const newPid = Number(ins.lastInsertRowid);
+      if (body.verify_now) {
+        const payment = ctx.db.prepare('SELECT * FROM reservation_payments WHERE id = ?').get(newPid);
+        verifyPaymentInTx(ctx.db, ctx.user.id, resRow, payment, now);
+      }
+      return newPid;
+    });
+
+    const updated = ctx.db.prepare(`
+      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.litter_id, b.name AS breed_name
+      FROM reservations r
+      JOIN cats c ON c.id = r.cat_id
+      JOIN breeds b ON b.id = c.breed_id
+      WHERE r.id = ?
+    `).get(id);
+
+    sendJson(ctx.res, 201, {
+      payment_id: paymentId,
+      reservation: enrichReservation(ctx.db, updated, ctx.user.rehoming_min_days, todayIso())
+    });
+  });
+
+  router.add('POST', '/api/owner/reservations/:id/payments/:paymentId/verify', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const id = Number(ctx.params.id);
+    const paymentId = Number(ctx.params.paymentId);
+    if (!Number.isInteger(id) || !Number.isInteger(paymentId)) {
+      return sendError(ctx.res, 400, 'Invalid reservation or payment ID.');
+    }
+
+    const resRow = ctx.db.prepare('SELECT * FROM reservations WHERE id = ? AND owner_id = ?').get(id, ctx.user.id);
+    if (!resRow) return sendError(ctx.res, 404, 'Reservation not found.');
+    if (resRow.status !== 'Confirmed') {
+      return sendError(ctx.res, 409, 'Only payments on Confirmed reservations can be verified.');
+    }
+
+    const payment = ctx.db.prepare(`
+      SELECT * FROM reservation_payments WHERE id = ? AND reservation_id = ? AND owner_id = ?
+    `).get(paymentId, id, ctx.user.id);
+    if (!payment) return sendError(ctx.res, 404, 'Payment entry not found.');
+    if (payment.is_void === 1) return sendError(ctx.res, 409, 'Cannot verify a voided payment.');
+    if (payment.verified === 1) return sendError(ctx.res, 409, 'Payment is already verified.');
+
+    const txId = withTransaction(ctx.db, () => {
+      return verifyPaymentInTx(ctx.db, ctx.user.id, resRow, payment, new Date().toISOString());
+    });
+
+    const updated = ctx.db.prepare(`
+      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.litter_id, b.name AS breed_name
+      FROM reservations r
+      JOIN cats c ON c.id = r.cat_id
+      JOIN breeds b ON b.id = c.breed_id
+      WHERE r.id = ?
+    `).get(id);
+
+    sendJson(ctx.res, 200, {
+      linked_transaction_id: txId,
+      reservation: enrichReservation(ctx.db, updated, ctx.user.rehoming_min_days, todayIso())
+    });
+  });
+
+  router.add('DELETE', '/api/owner/reservations/:id/payments/:paymentId', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const id = Number(ctx.params.id);
+    const paymentId = Number(ctx.params.paymentId);
+    if (!Number.isInteger(id) || !Number.isInteger(paymentId)) {
+      return sendError(ctx.res, 400, 'Invalid reservation or payment ID.');
+    }
+
+    const resRow = ctx.db.prepare('SELECT * FROM reservations WHERE id = ? AND owner_id = ?').get(id, ctx.user.id);
+    if (!resRow) return sendError(ctx.res, 404, 'Reservation not found.');
+    if (resRow.status !== 'Confirmed') {
+      return sendError(ctx.res, 409, 'Payments can only be voided on active Confirmed reservations.');
+    }
+
+    const payment = ctx.db.prepare(`
+      SELECT * FROM reservation_payments WHERE id = ? AND reservation_id = ? AND owner_id = ?
+    `).get(paymentId, id, ctx.user.id);
+    if (!payment) return sendError(ctx.res, 404, 'Payment entry not found.');
+    if (payment.is_void === 1) return sendError(ctx.res, 409, 'Payment is already voided.');
+
+    const body = await readJsonBody(ctx.req);
+    const voidReason = cleanText(body.reason, 200) || 'Voided by owner in Reservations';
+
+    withTransaction(ctx.db, () => {
+      const now = new Date().toISOString();
+      ctx.db.prepare(`
+        UPDATE reservation_payments SET is_void = 1, void_reason = ? WHERE id = ? AND owner_id = ?
+      `).run(voidReason, paymentId, ctx.user.id);
+
+      if (payment.linked_transaction_id) {
+        const linkedTx = ctx.db.prepare('SELECT * FROM transactions WHERE id = ? AND owner_id = ?')
+          .get(payment.linked_transaction_id, ctx.user.id);
+        if (linkedTx && linkedTx.is_void === 0) {
+          ctx.db.prepare(`
+            UPDATE transactions SET is_void = 1, void_reason = ?, updated_at = ? WHERE id = ? AND owner_id = ?
+          `).run(voidReason, now, linkedTx.id, ctx.user.id);
+
+          logAudit(ctx.db, {
+            ownerId: ctx.user.id,
+            entityType: 'transaction',
+            entityId: linkedTx.id,
+            action: 'VOID',
+            beforeObj: linkedTx,
+            afterObj: { ...linkedTx, is_void: 1, void_reason: voidReason },
+            note: `Cascaded from voiding reservation payment #${paymentId}`
+          });
+        }
+      }
+
+      logAudit(ctx.db, {
+        ownerId: ctx.user.id,
+        entityType: 'reservation_payment',
+        entityId: paymentId,
+        action: 'VOID_PAYMENT',
+        beforeObj: { amount_php: payment.amount_php, verified: payment.verified },
+        afterObj: { is_void: 1, void_reason: voidReason }
+      });
+    });
+
+    const updated = ctx.db.prepare(`
+      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.litter_id, b.name AS breed_name
+      FROM reservations r
+      JOIN cats c ON c.id = r.cat_id
+      JOIN breeds b ON b.id = c.breed_id
+      WHERE r.id = ?
+    `).get(id);
+
+    sendJson(ctx.res, 200, { reservation: enrichReservation(ctx.db, updated, ctx.user.rehoming_min_days, todayIso()) });
+  });
+
+  router.add('POST', '/api/owner/reservations/:id/complete', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const id = Number(ctx.params.id);
+    if (!Number.isInteger(id)) return sendError(ctx.res, 400, 'Invalid reservation ID.');
+
+    const resRow = ctx.db.prepare(`
+      SELECT r.*, c.birth_date AS cat_birth_date
+      FROM reservations r
+      JOIN cats c ON c.id = r.cat_id
+      WHERE r.id = ? AND r.owner_id = ?
+    `).get(id, ctx.user.id);
+    if (!resRow) return sendError(ctx.res, 404, 'Reservation not found.');
+    if (resRow.status !== 'Confirmed') {
+      return sendError(ctx.res, 409, 'Only Confirmed reservations can complete handover.');
+    }
+
+    const body = await readJsonBody(ctx.req);
+    const releaseDate = body.release_date ? cleanText(body.release_date, 20) : resRow.release_date;
+    if (!releaseDate || !isValidIsoDate(releaseDate)) {
+      return sendError(ctx.res, 400, 'A valid release date is required before completing handover.');
+    }
+    if (releaseDate < resRow.cat_birth_date || releaseDate < resRow.reserved_at) {
+      return sendError(ctx.res, 400, 'Release date cannot be before birth date or reservation date.');
+    }
+    if (ctx.user.strict_rehoming_age === 1 && daysBetween(resRow.cat_birth_date, releaseDate) < ctx.user.rehoming_min_days) {
+      return sendError(
+        ctx.res,
+        400,
+        `Cannot complete handover before the ${ctx.user.rehoming_min_days}-day minimum rehoming age.`
+      );
+    }
+
+    withTransaction(ctx.db, () => {
+      const now = new Date().toISOString();
+      ctx.db.prepare(`
+        UPDATE reservations SET status = 'Completed', release_date = ?, updated_at = ? WHERE id = ? AND owner_id = ?
+      `).run(releaseDate, now, id, ctx.user.id);
+      ctx.db.prepare('UPDATE cats SET status = ?, updated_at = ? WHERE id = ? AND owner_id = ?')
+        .run('Rehomed', now, resRow.cat_id, ctx.user.id);
+
+      logAudit(ctx.db, {
+        ownerId: ctx.user.id,
+        entityType: 'reservation',
+        entityId: id,
+        action: 'COMPLETE_HANDOVER',
+        beforeObj: { status: 'Confirmed' },
+        afterObj: { status: 'Completed', cat_status: 'Rehomed', release_date: releaseDate }
+      });
+    });
+
+    const updated = ctx.db.prepare(`
+      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.litter_id, b.name AS breed_name
+      FROM reservations r
+      JOIN cats c ON c.id = r.cat_id
+      JOIN breeds b ON b.id = c.breed_id
+      WHERE r.id = ?
+    `).get(id);
+
+    sendJson(ctx.res, 200, { reservation: enrichReservation(ctx.db, updated, ctx.user.rehoming_min_days, todayIso()) });
+  });
+
+  router.add('POST', '/api/owner/reservations/:id/refund-cancel', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const id = Number(ctx.params.id);
+    if (!Number.isInteger(id)) return sendError(ctx.res, 400, 'Invalid reservation ID.');
+
+    const resRow = ctx.db.prepare('SELECT * FROM reservations WHERE id = ? AND owner_id = ?').get(id, ctx.user.id);
+    if (!resRow) return sendError(ctx.res, 404, 'Reservation not found.');
+    if (resRow.status !== 'Confirmed') {
+      return sendError(ctx.res, 409, 'Only active Confirmed reservations can be cancelled/refunded.');
+    }
+
+    const body = await readJsonBody(ctx.req);
+    const reason = cleanText(body.reason, 240) || 'Owner cancelled and refunded reservation';
+    const refundMethod = cleanText(body.payment_method, 32) || 'GCash';
+    if (!VALID_PAYMENT_METHODS.includes(refundMethod)) {
+      return sendError(ctx.res, 400, 'Invalid refund payment method.');
+    }
+
+    const refundTotal = withTransaction(ctx.db, () => {
+      const now = new Date().toISOString();
+      const today = todayIso();
+      const verifiedRow = ctx.db.prepare(`
+        SELECT COALESCE(SUM(amount_php), 0) AS total_verified
+        FROM reservation_payments
+        WHERE reservation_id = ? AND is_void = 0 AND verified = 1
+      `).get(id);
+      const totalVerified = roundMoney(verifiedRow.total_verified);
+
+      const cat = ctx.db.prepare('SELECT id, name, litter_id FROM cats WHERE id = ?').get(resRow.cat_id);
+      let refundTxId = null;
+
+      if (totalVerified > 0) {
+        const txRes = ctx.db.prepare(`
+          INSERT INTO transactions (
+            owner_id, tx_type, amount_php, category, payment_method, tx_date,
+            description, grouping_mode, litter_id, activity_label, cat_id,
+            is_void, void_reason, created_at, updated_at
+          ) VALUES (?, 'Expense', ?, 'Refund', ?, ?, ?, 'None', ?, '', ?, 0, '', ?, ?)
+        `).run(
+          ctx.user.id,
+          totalVerified,
+          refundMethod,
+          today,
+          `Reservation refund for ${cat ? cat.name : 'Kitten'} (${resRow.buyer_name})`,
+          cat ? cat.litter_id : null,
+          resRow.cat_id,
+          now,
+          now
+        );
+        refundTxId = Number(txRes.lastInsertRowid);
+      }
+
+      ctx.db.prepare(`
+        UPDATE reservations
+        SET status = 'Cancelled', cancelled_at = ?, cancellation_reason = ?,
+            refunded_amount_php = ?, updated_at = ?
+        WHERE id = ? AND owner_id = ?
+      `).run(now, reason, totalVerified, now, id, ctx.user.id);
+
+      ctx.db.prepare('UPDATE cats SET status = ?, updated_at = ? WHERE id = ? AND owner_id = ?')
+        .run('Available', now, resRow.cat_id, ctx.user.id);
+
+      logAudit(ctx.db, {
+        ownerId: ctx.user.id,
+        entityType: 'reservation',
+        entityId: id,
+        action: 'REFUND_CANCEL',
+        beforeObj: { status: 'Confirmed', cat_status: 'Reserved' },
+        afterObj: { status: 'Cancelled', cat_status: 'Available', refunded_amount_php: totalVerified, refund_tx_id: refundTxId },
+        note: reason
+      });
+
+      return totalVerified;
+    });
+
+    const updated = ctx.db.prepare(`
+      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.litter_id, b.name AS breed_name
+      FROM reservations r
+      JOIN cats c ON c.id = r.cat_id
+      JOIN breeds b ON b.id = c.breed_id
+      WHERE r.id = ?
+    `).get(id);
+
+    sendJson(ctx.res, 200, {
+      refunded_amount_php: refundTotal,
+      reservation: enrichReservation(ctx.db, updated, ctx.user.rehoming_min_days, todayIso())
+    });
+  });
+}

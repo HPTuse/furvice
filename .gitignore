@@ -1,0 +1,13 @@
+# Runtime SQLite database and uploaded media
+data/
+uploads/
+
+# Reference PDFs (excluded per request)
+Features.pdf
+Restrictions.pdf
+Restrictionsvariant.pdf
+
+# Dependencies & OS artifacts
+node_modules/
+.DS_Store
+*.log

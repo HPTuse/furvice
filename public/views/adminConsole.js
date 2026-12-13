@@ -27,24 +27,26 @@ export async function renderAdminConsole({ root }) {
         <div class="split-50-50" style="padding:28px 0;">
           <div>
             <h2 style="font-size:22px; margin-bottom:12px;">Co-Owner &amp; Admin Accounts</h2>
-            <table>
-              <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th>Action</th></tr></thead>
-              <tbody>
-                ${accounts.map((a) => `
-                  <tr>
-                    <td class="tabular"><strong>${esc(a.username)}</strong></td>
-                    <td>${esc(a.display_name)}<br><span class="muted" style="font-size:12px;">${esc(a.cattery_name)}</span></td>
-                    <td>${esc(a.role)}</td>
-                    <td>${a.is_active ? '<span class="positive">Active</span>' : '<span class="negative">Inactive</span>'}</td>
-                    <td>
-                      ${a.role === 'owner'
-                        ? `<button type="button" class="btn btn-quiet btn-sm toggle-owner-btn" data-id="${a.id}" data-active="${a.is_active}">${a.is_active ? 'Deactivate' : 'Activate'}</button>`
-                        : '<span class="muted" style="font-size:12px;">Protected</span>'}
-                    </td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody>
+                  ${accounts.map((a) => `
+                    <tr>
+                      <td class="tabular"><strong>${esc(a.username)}</strong></td>
+                      <td>${esc(a.display_name)}<br><span class="muted" style="font-size:12px;">${esc(a.cattery_name)}</span></td>
+                      <td>${esc(a.role)}</td>
+                      <td>${a.is_active ? '<span class="positive">Active</span>' : '<span class="negative">Inactive</span>'}</td>
+                      <td>
+                        ${a.role === 'owner'
+                          ? `<button type="button" class="btn btn-quiet btn-sm toggle-owner-btn" data-id="${a.id}" data-active="${a.is_active}">${a.is_active ? 'Deactivate' : 'Activate'}</button>`
+                          : '<span class="muted" style="font-size:12px;">Protected</span>'}
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
 
             <form id="create-owner-form" class="form-panel" style="margin-top:24px;">
               <h3 style="font-size:20px; margin-bottom:14px;">Add New Co-Owner Account</h3>

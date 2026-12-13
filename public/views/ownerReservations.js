@@ -181,27 +181,29 @@ export async function renderOwnerReservations({ root, state }) {
                     <button type="submit" class="btn btn-outline btn-sm" style="margin-top:10px;" ${r.remaining_balance_php <= 0 ? 'disabled' : ''}>Log Payment</button>
                   </form>
 
-                  <table style="font-size:13px;">
-                    <thead><tr><th>Date</th><th>Kind</th><th class="num-col">Amount</th><th>Status</th><th>Action</th></tr></thead>
-                    <tbody>
-                      ${(r.payments || []).map((p) => `
-                        <tr style="${p.is_void ? 'opacity:0.5;' : ''}">
-                          <td class="tabular">${esc(p.paid_date)}</td>
-                          <td>${esc(p.payment_kind)} (${esc(p.payment_method)})</td>
-                          <td class="num-col">${esc(formatPhp(p.amount_php))}</td>
-                          <td>${p.is_void ? 'Voided' : p.verified ? '<span class="positive">Verified</span>' : 'Pending'}</td>
-                          <td>
-                            ${p.is_void
-                              ? '—'
-                              : `<div style="display:flex; gap:6px;">
-                                   ${!p.verified ? `<button type="button" class="btn btn-primary btn-sm verify-pay-btn" data-res="${r.id}" data-pid="${p.id}">Verify</button>` : ''}
-                                   <button type="button" class="btn btn-danger btn-sm void-pay-btn" data-res="${r.id}" data-pid="${p.id}">Void</button>
-                                 </div>`}
-                          </td>
-                        </tr>
-                      `).join('') || '<tr><td colspan="5" class="muted">No payments logged yet.</td></tr>'}
-                    </tbody>
-                  </table>
+                  <div class="table-wrap">
+                    <table style="font-size:13px;">
+                      <thead><tr><th>Date</th><th>Kind</th><th class="num-col">Amount</th><th>Status</th><th>Action</th></tr></thead>
+                      <tbody>
+                        ${(r.payments || []).map((p) => `
+                          <tr style="${p.is_void ? 'opacity:0.5;' : ''}">
+                            <td class="tabular">${esc(p.paid_date)}</td>
+                            <td>${esc(p.payment_kind)} (${esc(p.payment_method)})</td>
+                            <td class="num-col">${esc(formatPhp(p.amount_php))}</td>
+                            <td>${p.is_void ? 'Voided' : p.verified ? '<span class="positive">Verified</span>' : 'Pending'}</td>
+                            <td>
+                              ${p.is_void
+                                ? '—'
+                                : `<div style="display:flex; gap:6px;">
+                                     ${!p.verified ? `<button type="button" class="btn btn-primary btn-sm verify-pay-btn" data-res="${r.id}" data-pid="${p.id}">Verify</button>` : ''}
+                                     <button type="button" class="btn btn-danger btn-sm void-pay-btn" data-res="${r.id}" data-pid="${p.id}">Void</button>
+                                   </div>`}
+                            </td>
+                          </tr>
+                        `).join('') || '<tr><td colspan="5" class="muted">No payments logged yet.</td></tr>'}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
             </div>
@@ -210,6 +212,7 @@ export async function renderOwnerReservations({ root, state }) {
 
         <section style="padding:28px 0;">
           <h2 style="font-size:22px; margin-bottom:14px;">Completed &amp; Cancellation History</h2>
+          <div class="mobile-scroll-hint">Swipe horizontally to view all columns.</div>
           <div class="table-wrap">
             <table>
               <thead>

@@ -8,27 +8,34 @@ const EXPENSE_CATS = [
 ];
 const PAYMENT_METHODS = ['GCash', 'Bank Transfer', 'Cash'];
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatMonthTick(ym) {
+  const m = Number(String(ym || '').split('-')[1]);
+  return m >= 1 && m <= 12 ? SHORT_MONTHS[m - 1] : ym;
+}
+
 function renderCategorySvg(items) {
   if (!items || items.length === 0) {
     return '<p class="muted">No expenses recorded yet.</p>';
   }
   const top = items.slice(0, 7);
   const maxVal = Math.max(...top.map((i) => i.total_php), 1);
-  const rowH = 34;
-  const width = 460;
+  const rowH = 36;
+  const width = 430;
   const height = top.length * rowH + 16;
 
   return `
     <svg viewBox="0 0 ${width} ${height}" style="display:block; width:100%; height:auto;" role="img" aria-label="Expense breakdown by category">
       ${top.map((item, idx) => {
         const y = idx * rowH + 10;
-        const barMaxW = 210;
+        const barMaxW = 178;
         const barW = Math.max(4, Math.round((item.total_php / maxVal) * barMaxW));
         const fill = idx % 2 === 0 ? '#AE5932' : '#BD8E59';
         return `
-          <text x="0" y="${y + 15}" font-size="12" fill="#141413" font-family="Plus Jakarta Sans, sans-serif">${esc(item.category)}</text>
-          <rect class="svg-bar-h" style="animation-delay:${idx * 45}ms" x="148" y="${y + 4}" width="${barW}" height="14" fill="${fill}" rx="1" />
-          <text x="${148 + barW + 8}" y="${y + 15}" font-size="12" fill="#57534E" font-family="Plus Jakarta Sans, sans-serif">${esc(formatPhp(item.total_php))}</text>
+          <text x="0" y="${y + 16}" font-size="13" fill="#141413" font-family="Plus Jakarta Sans, sans-serif">${esc(item.category)}</text>
+          <rect class="svg-bar-h" style="animation-delay:${idx * 45}ms" x="140" y="${y + 4}" width="${barW}" height="15" fill="${fill}" rx="1" />
+          <text x="${140 + barW + 8}" y="${y + 16}" font-size="13" fill="#57534E" font-family="Plus Jakarta Sans, sans-serif">${esc(formatPhp(item.total_php))}</text>
         `;
       }).join('')}
     </svg>
@@ -40,10 +47,10 @@ function renderMonthlySvg(months) {
     return '<p class="muted">No monthly data yet.</p>';
   }
   const maxVal = Math.max(...months.flatMap((m) => [m.income, m.expense]), 100);
-  const width = 520;
-  const height = 210;
-  const chartBottom = 172;
-  const chartTop = 24;
+  const width = 430;
+  const height = 220;
+  const chartBottom = 176;
+  const chartTop = 34;
   const availH = chartBottom - chartTop;
   const colW = width / months.length;
 
@@ -55,15 +62,15 @@ function renderMonthlySvg(months) {
         const incH = Math.round((m.income / maxVal) * availH);
         const expH = Math.round((m.expense / maxVal) * availH);
         return `
-          <rect class="svg-bar-v" style="animation-delay:${idx * 50}ms" x="${cx - 18}" y="${chartBottom - incH}" width="16" height="${incH}" fill="#2D6A4F" rx="1" />
-          <rect class="svg-bar-v" style="animation-delay:${idx * 50 + 30}ms" x="${cx + 2}" y="${chartBottom - expH}" width="16" height="${expH}" fill="#AE5932" rx="1" />
-          <text x="${cx}" y="${height - 14}" text-anchor="middle" font-size="11" fill="#57534E" font-family="Plus Jakarta Sans, sans-serif">${esc(m.month)}</text>
+          <rect class="svg-bar-v" style="animation-delay:${idx * 50}ms" x="${cx - 17}" y="${chartBottom - incH}" width="15" height="${incH}" fill="#2D6A4F" rx="1" />
+          <rect class="svg-bar-v" style="animation-delay:${idx * 50 + 30}ms" x="${cx + 2}" y="${chartBottom - expH}" width="15" height="${expH}" fill="#AE5932" rx="1" />
+          <text x="${cx}" y="${height - 14}" text-anchor="middle" font-size="13.5" fill="#57534E" font-family="Plus Jakarta Sans, sans-serif">${esc(formatMonthTick(m.month))}</text>
         `;
       }).join('')}
-      <rect x="0" y="4" width="10" height="10" fill="#2D6A4F" rx="1" />
-      <text x="15" y="13" font-size="11" fill="#57534E" font-family="Plus Jakarta Sans, sans-serif">Income</text>
-      <rect x="74" y="4" width="10" height="10" fill="#AE5932" rx="1" />
-      <text x="89" y="13" font-size="11" fill="#57534E" font-family="Plus Jakarta Sans, sans-serif">Expenses</text>
+      <rect x="0" y="5" width="12" height="12" fill="#2D6A4F" rx="1" />
+      <text x="18" y="16" font-size="13.5" fill="#57534E" font-family="Plus Jakarta Sans, sans-serif">Income</text>
+      <rect x="86" y="5" width="12" height="12" fill="#AE5932" rx="1" />
+      <text x="104" y="16" font-size="13.5" fill="#57534E" font-family="Plus Jakarta Sans, sans-serif">Expenses</text>
     </svg>
   `;
 }
@@ -145,6 +152,7 @@ export async function renderOwnerFinances({ root }) {
           <p class="muted" style="font-size:14px; margin-bottom:16px;">
             Combines direct pregnancy/rearing litter costs plus each cat's equal split from shared Litter and Activity expenses.
           </p>
+          <div class="mobile-scroll-hint">Swipe horizontally to view all columns.</div>
           <div class="table-wrap">
             <table>
               <thead>
@@ -189,6 +197,7 @@ export async function renderOwnerFinances({ root }) {
             </div>
           </div>
 
+          <div class="mobile-scroll-hint">Swipe horizontally to view all columns.</div>
           <div class="table-wrap">
             <table>
               <thead>
@@ -244,7 +253,8 @@ export async function renderOwnerFinances({ root }) {
           ${showAudit ? `
             <div style="margin-top:36px; padding-top:24px; border-top:1px solid var(--border-hairline);">
               <h3 style="font-size:20px; margin-bottom:12px;">Financial Edit &amp; Void Audit Log</h3>
-              <div class="table-wrap">
+              <div class="mobile-scroll-hint">Swipe horizontally to view all columns.</div>
+          <div class="table-wrap">
                 <table>
                   <thead><tr><th>Timestamp</th><th>Entity</th><th>Action</th><th>Before</th><th>After / Note</th></tr></thead>
                   <tbody>

@@ -30,29 +30,31 @@ export async function renderLoginView({ root, navigate, refreshAuth }) {
         <p class="muted" style="font-size:13px; margin-bottom:12px;">
           Co-owners manage their own cats and finances independently. The superuser can manage accounts and shared terms but is blocked from all financial data.
         </p>
-        <table style="font-size:13px;">
-          <thead><tr><th>Role</th><th>Username</th><th>Password</th><th>Action</th></tr></thead>
-          <tbody>
-            <tr>
-              <td>Co-Owner 1 (Hannah)</td>
-              <td class="tabular">hannah</td>
-              <td class="tabular">hannya2026</td>
-              <td><button type="button" class="btn btn-quiet btn-sm fill-demo" data-u="hannah" data-p="hannya2026">Use</button></td>
-            </tr>
-            <tr>
-              <td>Co-Owner 2 (Claire)</td>
-              <td class="tabular">claire</td>
-              <td class="tabular">hannya2026</td>
-              <td><button type="button" class="btn btn-quiet btn-sm fill-demo" data-u="claire" data-p="hannya2026">Use</button></td>
-            </tr>
-            <tr>
-              <td>Superuser (Admin)</td>
-              <td class="tabular">admin</td>
-              <td class="tabular">admin2026</td>
-              <td><button type="button" class="btn btn-quiet btn-sm fill-demo" data-u="admin" data-p="admin2026">Use</button></td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="table-wrap">
+          <table style="font-size:13px;">
+            <thead><tr><th>Role</th><th>Username</th><th>Password</th><th>Action</th></tr></thead>
+            <tbody>
+              <tr>
+                <td>Co-Owner 1 (Hannah)</td>
+                <td class="tabular">hannah</td>
+                <td class="tabular">hannya2026</td>
+                <td><button type="button" class="btn btn-quiet btn-sm fill-demo" data-u="hannah" data-p="hannya2026">Use</button></td>
+              </tr>
+              <tr>
+                <td>Co-Owner 2 (Claire)</td>
+                <td class="tabular">claire</td>
+                <td class="tabular">hannya2026</td>
+                <td><button type="button" class="btn btn-quiet btn-sm fill-demo" data-u="claire" data-p="hannya2026">Use</button></td>
+              </tr>
+              <tr>
+                <td>Superuser (Admin)</td>
+                <td class="tabular">admin</td>
+                <td class="tabular">admin2026</td>
+                <td><button type="button" class="btn btn-quiet btn-sm fill-demo" data-u="admin" data-p="admin2026">Use</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   `;

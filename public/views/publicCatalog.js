@@ -156,7 +156,7 @@ export async function renderPublicCatalog({ root, navigate }) {
                 <button type="button" class="chip ${statusFilter === f.key ? 'active' : ''}" data-status="${esc(f.key)}">${esc(f.label)}</button>
               `).join('')}
             </div>
-            <div style="min-width:220px;">
+            <div style="flex:1 1 220px; max-width:320px;">
               <input type="search" id="catalog-search" placeholder="Search name, breed, color..." value="${esc(searchFilter)}" />
             </div>
           </div>
@@ -239,12 +239,14 @@ export async function renderPublicKittenDetail({ root, navigate }, kittenId) {
               <p class="muted" style="font-size:14px;">
                 Prices are discussed directly in chat. No buyer website account is needed.
               </p>
-              <table style="margin-top:8px;">
-                <tr><th>Co-Owner</th><td>${esc(k.owner_display_name)} (${esc(k.cattery_name)})</td></tr>
-                <tr><th>Pickup Hub</th><td>${esc(k.pickup_area_note || 'See Meetup Terms')}</td></tr>
-                <tr><th>Messenger</th><td>${esc(k.contact_messenger || k.fallback_contact || '—')}</td></tr>
-                <tr><th>Phone</th><td class="tabular">${esc(k.contact_phone || '—')}</td></tr>
-              </table>
+              <div class="table-wrap">
+                <table style="margin-top:8px;">
+                  <tr><th>Co-Owner</th><td>${esc(k.owner_display_name)} (${esc(k.cattery_name)})</td></tr>
+                  <tr><th>Pickup Hub</th><td>${esc(k.pickup_area_note || 'See Meetup Terms')}</td></tr>
+                  <tr><th>Messenger</th><td>${esc(k.contact_messenger || k.fallback_contact || '—')}</td></tr>
+                  <tr><th>Phone</th><td class="tabular">${esc(k.contact_phone || '—')}</td></tr>
+                </table>
+              </div>
             </div>
           </div>
 
@@ -259,26 +261,28 @@ export async function renderPublicKittenDetail({ root, navigate }, kittenId) {
               ${esc(k.personality || 'Raised indoors under Hannya Cattery home care.')}
             </p>
 
-            <table>
-              <tr><th>Breed</th><td>${esc(k.breed_name)}</td></tr>
-              <tr><th>Color</th><td>${esc(k.color || '—')}</td></tr>
-              <tr><th>Sex</th><td>${esc(k.sex || '—')}</td></tr>
-              <tr><th>Birth Date &amp; Age</th><td class="tabular">${esc(k.birth_date)} — ${esc(k.age_label)}</td></tr>
-              <tr><th>Litter Group</th><td>${esc(k.litter_name || '—')}</td></tr>
-              <tr><th>Parents</th><td>Dam: ${esc(k.mother_label)} &nbsp;|&nbsp; Sire: ${esc(k.father_label)}</td></tr>
-              <tr><th>Pedigree Notes</th><td>${esc(k.pedigree_info || '—')}</td></tr>
-              <tr><th>Vaccination Status</th><td>${esc(k.vaccination_summary || '—')}</td></tr>
-              <tr><th>Deworming Status</th><td>${esc(k.deworming_summary || '—')}</td></tr>
-              <tr><th>Current Diet</th><td>${esc(k.diet || '—')}</td></tr>
-              <tr><th>Registration Papers</th><td>${esc(k.registration_papers || '—')}</td></tr>
-              <tr><th>Release Readiness</th><td>${k.release_ready ? `Age ready (>= ${k.rehoming_min_days} days)` : `Completing ${k.rehoming_min_days}-day minimum rearing period`}</td></tr>
-            </table>
+            <div class="table-wrap">
+              <table>
+                <tr><th>Breed</th><td>${esc(k.breed_name)}</td></tr>
+                <tr><th>Color</th><td>${esc(k.color || '—')}</td></tr>
+                <tr><th>Sex</th><td>${esc(k.sex || '—')}</td></tr>
+                <tr><th>Birth Date &amp; Age</th><td class="tabular">${esc(k.birth_date)} — ${esc(k.age_label)}</td></tr>
+                <tr><th>Litter Group</th><td>${esc(k.litter_name || '—')}</td></tr>
+                <tr><th>Parents</th><td>Dam: ${esc(k.mother_label)} &nbsp;|&nbsp; Sire: ${esc(k.father_label)}</td></tr>
+                <tr><th>Pedigree Notes</th><td>${esc(k.pedigree_info || '—')}</td></tr>
+                <tr><th>Vaccination Status</th><td>${esc(k.vaccination_summary || '—')}</td></tr>
+                <tr><th>Deworming Status</th><td>${esc(k.deworming_summary || '—')}</td></tr>
+                <tr><th>Current Diet</th><td>${esc(k.diet || '—')}</td></tr>
+                <tr><th>Registration Papers</th><td>${esc(k.registration_papers || '—')}</td></tr>
+                <tr><th>Release Readiness</th><td>${k.release_ready ? `Age ready (>= ${k.rehoming_min_days} days)` : `Completing ${k.rehoming_min_days}-day minimum rearing period`}</td></tr>
+              </table>
+            </div>
 
             <div style="margin-top:36px;">
               <h2 style="font-size:24px; margin-bottom:12px;">Logged Vaccinations &amp; Deworming</h2>
               ${timeline.length === 0
                 ? '<p class="muted">Summary shown above; detailed clinic dates will be posted as administered.</p>'
-                : `<table>
+                : `<div class="table-wrap"><table>
                     <thead><tr><th>Type</th><th>Treatment</th><th>Date</th></tr></thead>
                     <tbody>
                       ${timeline.map((t) => `
@@ -289,7 +293,7 @@ export async function renderPublicKittenDetail({ root, navigate }, kittenId) {
                         </tr>
                       `).join('')}
                     </tbody>
-                  </table>`}
+                  </table></div>`}
             </div>
           </div>
         </div>

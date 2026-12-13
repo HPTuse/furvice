@@ -12,15 +12,17 @@ export async function renderPublicTerms({ root }) {
           Standard Hannya Cattery handover policy across all co-owners. Buyers do not need an account to view these terms or reach out.
         </p>
 
-        <table style="max-width:780px;">
-          <tr><th>Meetup Hours</th><td>${esc(terms.meetup_hours)}</td></tr>
-          <tr><th>Meetup Days</th><td>${esc(terms.meetup_days)}</td></tr>
-          <tr><th>Service Areas</th><td>${esc(terms.service_areas)}</td></tr>
-          <tr><th>Delivery Fees</th><td>${esc(terms.delivery_fee_notes)}</td></tr>
-          <tr><th>Rescheduling &amp; Pickup</th><td>${esc(terms.rescheduling_policy)}</td></tr>
-          <tr><th>Handover Checklist</th><td>${esc(terms.handover_checklist)}</td></tr>
-          <tr><th>Off-Platform Contact</th><td>${esc(terms.off_platform_contact)}</td></tr>
-        </table>
+        <div class="table-wrap">
+          <table style="max-width:780px;">
+            <tr><th>Meetup Hours</th><td>${esc(terms.meetup_hours)}</td></tr>
+            <tr><th>Meetup Days</th><td>${esc(terms.meetup_days)}</td></tr>
+            <tr><th>Service Areas</th><td>${esc(terms.service_areas)}</td></tr>
+            <tr><th>Delivery Fees</th><td>${esc(terms.delivery_fee_notes)}</td></tr>
+            <tr><th>Rescheduling &amp; Pickup</th><td>${esc(terms.rescheduling_policy)}</td></tr>
+            <tr><th>Handover Checklist</th><td>${esc(terms.handover_checklist)}</td></tr>
+            <tr><th>Off-Platform Contact</th><td>${esc(terms.off_platform_contact)}</td></tr>
+          </table>
+        </div>
 
         <p class="muted tabular" style="margin-top:24px; font-size:13px;">
           Last updated: ${esc((terms.updated_at || '').slice(0, 10))}

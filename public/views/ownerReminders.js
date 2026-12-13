@@ -28,70 +28,78 @@ export async function renderOwnerReminders({ root, refreshAuth }) {
           <div class="split-50-50">
             <div>
               <h2 style="font-size:22px; margin-bottom:12px;">Health &amp; Vaccination Schedules</h2>
-              <table>
-                <thead><tr><th>Cat</th><th>Treatment</th><th>Due Date</th><th>Status</th></tr></thead>
-                <tbody>
-                  ${(rem.health || []).map((h) => `
-                    <tr>
-                      <td><strong>${esc(h.cat_name)}</strong> (${esc(h.cat_code)})</td>
-                      <td>${esc(h.log_type)}: ${esc(h.title)}</td>
-                      <td class="tabular">${esc(h.next_due_date)}</td>
-                      <td class="${h.urgency === 'Overdue' ? 'negative' : ''}"><strong>${esc(h.urgency)}</strong></td>
-                    </tr>
-                  `).join('') || '<tr><td colspan="4" class="muted">No vaccinations or dewormings due within 7 days.</td></tr>'}
-                </tbody>
-              </table>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Cat</th><th>Treatment</th><th>Due Date</th><th>Status</th></tr></thead>
+                  <tbody>
+                    ${(rem.health || []).map((h) => `
+                      <tr>
+                        <td><strong>${esc(h.cat_name)}</strong> (${esc(h.cat_code)})</td>
+                        <td>${esc(h.log_type)}: ${esc(h.title)}</td>
+                        <td class="tabular">${esc(h.next_due_date)}</td>
+                        <td class="${h.urgency === 'Overdue' ? 'negative' : ''}"><strong>${esc(h.urgency)}</strong></td>
+                      </tr>
+                    `).join('') || '<tr><td colspan="4" class="muted">No vaccinations or dewormings due within 7 days.</td></tr>'}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             <div>
               <h2 style="font-size:22px; margin-bottom:12px;">Weekly Unpaid Reservations (Day 7+)</h2>
-              <table>
-                <thead><tr><th>Kitten &amp; Buyer</th><th>Reserved</th><th>Age</th><th class="num-col">Unpaid Balance</th></tr></thead>
-                <tbody>
-                  ${(rem.unpaid_reservations || []).map((u) => `
-                    <tr>
-                      <td><strong>${esc(u.cat_name)}</strong> &rarr; ${esc(u.buyer_name)}</td>
-                      <td class="tabular">${esc(u.reserved_at)}</td>
-                      <td class="negative">Week ${u.week_number} (${u.days_elapsed}d)</td>
-                      <td class="num-col negative"><strong>${esc(formatPhp(u.remaining_balance_php))}</strong></td>
-                    </tr>
-                  `).join('') || '<tr><td colspan="4" class="muted">No unpaid reservations aged 7+ days.</td></tr>'}
-                </tbody>
-              </table>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Kitten &amp; Buyer</th><th>Reserved</th><th>Age</th><th class="num-col">Unpaid Balance</th></tr></thead>
+                  <tbody>
+                    ${(rem.unpaid_reservations || []).map((u) => `
+                      <tr>
+                        <td><strong>${esc(u.cat_name)}</strong> &rarr; ${esc(u.buyer_name)}</td>
+                        <td class="tabular">${esc(u.reserved_at)}</td>
+                        <td class="negative">Week ${u.week_number} (${u.days_elapsed}d)</td>
+                        <td class="num-col negative"><strong>${esc(formatPhp(u.remaining_balance_php))}</strong></td>
+                      </tr>
+                    `).join('') || '<tr><td colspan="4" class="muted">No unpaid reservations aged 7+ days.</td></tr>'}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
 
           <div class="split-50-50" style="margin-top:32px;">
             <div>
               <h2 style="font-size:22px; margin-bottom:12px;">Food &amp; Potty Litter Refill Alerts</h2>
-              <table>
-                <thead><tr><th>Supply</th><th>Interval</th><th>Details</th></tr></thead>
-                <tbody>
-                  ${(rem.supply_refills || []).map((sr) => `
-                    <tr>
-                      <td><strong>${esc(sr.supply)}</strong></td>
-                      <td class="tabular">${sr.interval_days}d</td>
-                      <td class="${sr.urgency === 'Overdue' ? 'negative' : ''}">${esc(sr.message)}</td>
-                    </tr>
-                  `).join('') || '<tr><td colspan="3" class="muted">Food and potty litter refills are within schedule.</td></tr>'}
-                </tbody>
-              </table>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Supply</th><th>Interval</th><th>Details</th></tr></thead>
+                  <tbody>
+                    ${(rem.supply_refills || []).map((sr) => `
+                      <tr>
+                        <td><strong>${esc(sr.supply)}</strong></td>
+                        <td class="tabular">${sr.interval_days}d</td>
+                        <td class="${sr.urgency === 'Overdue' ? 'negative' : ''}">${esc(sr.message)}</td>
+                      </tr>
+                    `).join('') || '<tr><td colspan="3" class="muted">Food and potty litter refills are within schedule.</td></tr>'}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             <div>
               <h2 style="font-size:22px; margin-bottom:12px;">Upcoming Meetup &amp; Release Dates</h2>
-              <table>
-                <thead><tr><th>Kitten &amp; Buyer</th><th>Release Date</th><th>Location</th></tr></thead>
-                <tbody>
-                  ${(rem.upcoming_releases || []).map((rel) => `
-                    <tr>
-                      <td><strong>${esc(rel.cat_name)}</strong> &rarr; ${esc(rel.buyer_name)}</td>
-                      <td class="tabular ${rel.urgency === 'Overdue' ? 'negative' : ''}">${esc(rel.release_date)} ${esc(rel.release_time)}</td>
-                      <td>${esc(rel.meetup_location || '—')}</td>
-                    </tr>
-                  `).join('') || '<tr><td colspan="3" class="muted">No handovers scheduled within the next 7 days.</td></tr>'}
-                </tbody>
-              </table>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Kitten &amp; Buyer</th><th>Release Date</th><th>Location</th></tr></thead>
+                  <tbody>
+                    ${(rem.upcoming_releases || []).map((rel) => `
+                      <tr>
+                        <td><strong>${esc(rel.cat_name)}</strong> &rarr; ${esc(rel.buyer_name)}</td>
+                        <td class="tabular ${rel.urgency === 'Overdue' ? 'negative' : ''}">${esc(rel.release_date)} ${esc(rel.release_time)}</td>
+                        <td>${esc(rel.meetup_location || '—')}</td>
+                      </tr>
+                    `).join('') || '<tr><td colspan="3" class="muted">No handovers scheduled within the next 7 days.</td></tr>'}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </section>

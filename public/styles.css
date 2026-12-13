@@ -248,7 +248,8 @@ a:hover {
 }
 
 .section-compact {
-  padding: 40px 0;
+  padding-top: 40px;
+  padding-bottom: 40px;
 }
 
 .section-heading {
@@ -260,6 +261,13 @@ a:hover {
   color: var(--ink-muted);
   max-width: 60ch;
   margin-bottom: 32px;
+}
+
+.split-40-60 > *,
+.split-45-55 > *,
+.split-50-50 > *,
+.catalog-row > * {
+  min-width: 0;
 }
 
 /* Asymmetric Splits */
@@ -627,6 +635,14 @@ textarea {
 .table-wrap {
   width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.mobile-scroll-hint {
+  display: none;
+  font-size: 12px;
+  color: var(--ink-muted);
+  margin-bottom: 6px;
 }
 
 table {
@@ -641,6 +657,10 @@ td {
   padding: 12px 10px;
   border-bottom: 1px solid var(--border-hairline);
   vertical-align: top;
+}
+
+td {
+  overflow-wrap: anywhere;
 }
 
 tbody tr {
@@ -872,6 +892,93 @@ th {
   .editorial-hero,
   .section-block {
     padding: 56px 0;
+  }
+}
+
+@media (max-width: 720px) {
+  .container {
+    padding: 0 18px;
+  }
+
+  .header-inner {
+    padding: 12px 0;
+    gap: 12px;
+  }
+
+  .main-nav {
+    gap: 14px;
+    width: 100%;
+  }
+
+  .nav-link {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .workspace-bar-inner {
+    gap: 8px;
+  }
+
+  .workspace-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    width: 100%;
+    gap: 18px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .workspace-tab {
+    white-space: nowrap;
+    flex-shrink: 0;
+    min-height: 40px;
+  }
+
+  .spec-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .mobile-scroll-hint {
+    display: block;
+  }
+
+  .btn {
+    min-height: 42px;
+  }
+
+  .btn-sm {
+    min-height: 38px;
+    padding: 8px 13px;
+  }
+
+  .chip {
+    min-height: 38px;
+    padding: 7px 12px;
+  }
+
+  th,
+  td {
+    padding: 10px 8px;
+    font-size: 13px;
+  }
+
+  .form-panel {
+    padding: 18px;
+  }
+
+  .modal-box {
+    padding: 20px;
+  }
+
+  #add-breed-form {
+    width: 100%;
+  }
+
+  #add-breed-form input {
+    width: auto !important;
+    flex: 1 1 auto;
+    min-width: 0;
   }
 }
 

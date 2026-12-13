@@ -1,4 +1,4 @@
-# Furvice — Hannya Cattery Platform (by SurrealArts)
+# Furvice — Cattery Platform 
 
 **Furvice** is a multi-owner cattery web application hosting **Hannya Cattery**, combining a no-login public kitten catalog and meetup/delivery terms page with isolated private co-owner workspaces centered on fast cash-flow management, litter/activity expense splitting, cat & breeding records, reservations, and automated reminders.
 

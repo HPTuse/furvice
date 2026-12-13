@@ -14,6 +14,11 @@
   --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
   --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --radius-sharp: 2px;
+
+  --ease-standard: ease-in-out;
+  --dur-fast: 180ms;
+  --dur-base: 260ms;
+  --dur-chart: 420ms;
 }
 
 *,
@@ -56,6 +61,7 @@ p {
 a {
   color: var(--ink-primary);
   text-decoration: none;
+  transition: color var(--dur-fast) var(--ease-standard);
 }
 
 a:hover {
@@ -111,6 +117,7 @@ a:hover {
   object-fit: cover;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-sharp);
+  transition: border-color var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard);
 }
 
 .brand-wordmark {
@@ -146,6 +153,7 @@ a:hover {
   color: var(--ink-muted);
   padding: 6px 0;
   border-bottom: 2px solid transparent;
+  transition: color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
 }
 
 .nav-link:hover {
@@ -191,6 +199,7 @@ a:hover {
   border-left: none;
   border-right: none;
   font-family: var(--font-sans);
+  transition: color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
 }
 
 .workspace-tab:hover {
@@ -289,6 +298,15 @@ a:hover {
   border: 1px solid transparent;
   cursor: pointer;
   line-height: 1.2;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    transform var(--dur-fast) var(--ease-standard);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
 .btn:disabled {
@@ -381,6 +399,10 @@ a:hover {
   border-radius: var(--radius-sharp);
   cursor: pointer;
   font-family: var(--font-sans);
+  transition:
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    background-color var(--dur-fast) var(--ease-standard);
 }
 
 .chip:hover {
@@ -436,12 +458,22 @@ a:hover {
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: border-color var(--dur-base) var(--ease-standard);
 }
 
 .photo-frame img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform 300ms var(--ease-standard);
+}
+
+.catalog-row:hover .photo-frame {
+  border-color: var(--ink-muted);
+}
+
+.catalog-row:hover .photo-frame img {
+  transform: scale(1.02);
 }
 
 .photo-placeholder {
@@ -471,7 +503,15 @@ a:hover {
   padding: 40px 0;
   border-bottom: 1px solid var(--border-hairline);
   align-items: start;
+  transition: border-color 220ms var(--ease-standard);
+  animation: furvice-fade-up var(--dur-base) var(--ease-standard) both;
 }
+
+.catalog-row:nth-child(2) { animation-delay: 40ms; }
+.catalog-row:nth-child(3) { animation-delay: 80ms; }
+.catalog-row:nth-child(4) { animation-delay: 120ms; }
+.catalog-row:nth-child(5) { animation-delay: 160ms; }
+.catalog-row:nth-child(6) { animation-delay: 200ms; }
 
 .catalog-row-meta {
   display: flex;
@@ -559,6 +599,7 @@ textarea {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-sharp);
+  transition: border-color var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard);
 }
 
 input:focus,
@@ -579,6 +620,7 @@ textarea {
   border-radius: var(--radius-sharp);
   padding: 24px;
   margin-bottom: 28px;
+  animation: furvice-fade-up var(--dur-base) var(--ease-standard) both;
 }
 
 /* Tables & Ruled Lists */
@@ -599,6 +641,14 @@ td {
   padding: 12px 10px;
   border-bottom: 1px solid var(--border-hairline);
   vertical-align: top;
+}
+
+tbody tr {
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+
+tbody tr:hover {
+  background-color: #F6F3EC;
 }
 
 th {
@@ -691,6 +741,7 @@ th {
   background-color: var(--bg-surface);
   font-size: 14px;
   margin-bottom: 20px;
+  animation: furvice-fade-up var(--dur-fast) var(--ease-standard) both;
 }
 
 .notice-error {
@@ -733,6 +784,7 @@ th {
   justify-content: center;
   padding: 20px;
   z-index: 100;
+  animation: furvice-fade-in 200ms var(--ease-standard) both;
 }
 
 .modal-box {
@@ -744,6 +796,7 @@ th {
   border: 1px solid var(--ink-primary);
   border-radius: var(--radius-sharp);
   padding: 28px;
+  animation: furvice-modal-in 240ms var(--ease-standard) both;
 }
 
 .modal-header {
@@ -819,5 +872,81 @@ th {
   .editorial-hero,
   .section-block {
     padding: 56px 0;
+  }
+}
+
+/* Editorial Animations (ease-in-out) */
+#view-root > * {
+  animation: furvice-fade-in var(--dur-base) var(--ease-standard) both;
+}
+
+.svg-bar-h {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: furvice-bar-grow-x var(--dur-chart) var(--ease-standard) both;
+}
+
+.svg-bar-v {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: furvice-bar-grow-y var(--dur-chart) var(--ease-standard) both;
+}
+
+@keyframes furvice-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes furvice-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes furvice-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes furvice-bar-grow-x {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes furvice-bar-grow-y {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

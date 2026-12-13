@@ -27,7 +27,7 @@ function renderCategorySvg(items) {
         const fill = idx % 2 === 0 ? '#AE5932' : '#BD8E59';
         return `
           <text x="0" y="${y + 15}" font-size="12" fill="#141413" font-family="Plus Jakarta Sans, sans-serif">${esc(item.category)}</text>
-          <rect x="148" y="${y + 4}" width="${barW}" height="14" fill="${fill}" rx="1" />
+          <rect class="svg-bar-h" style="animation-delay:${idx * 45}ms" x="148" y="${y + 4}" width="${barW}" height="14" fill="${fill}" rx="1" />
           <text x="${148 + barW + 8}" y="${y + 15}" font-size="12" fill="#57534E" font-family="Plus Jakarta Sans, sans-serif">${esc(formatPhp(item.total_php))}</text>
         `;
       }).join('')}
@@ -55,8 +55,8 @@ function renderMonthlySvg(months) {
         const incH = Math.round((m.income / maxVal) * availH);
         const expH = Math.round((m.expense / maxVal) * availH);
         return `
-          <rect x="${cx - 18}" y="${chartBottom - incH}" width="16" height="${incH}" fill="#2D6A4F" rx="1" />
-          <rect x="${cx + 2}" y="${chartBottom - expH}" width="16" height="${expH}" fill="#AE5932" rx="1" />
+          <rect class="svg-bar-v" style="animation-delay:${idx * 50}ms" x="${cx - 18}" y="${chartBottom - incH}" width="16" height="${incH}" fill="#2D6A4F" rx="1" />
+          <rect class="svg-bar-v" style="animation-delay:${idx * 50 + 30}ms" x="${cx + 2}" y="${chartBottom - expH}" width="16" height="${expH}" fill="#AE5932" rx="1" />
           <text x="${cx}" y="${height - 14}" text-anchor="middle" font-size="11" fill="#57534E" font-family="Plus Jakarta Sans, sans-serif">${esc(m.month)}</text>
         `;
       }).join('')}

@@ -120,35 +120,91 @@ test('1. Auth, session persistence, role lock, co-owner & superuser isolation', 
   assert.equal(claireCreateUsingHannahBreed.status, 404);
 });
 
-test('2. Public catalog privacy, status filters, and price-excluded cat export', async () => {
-  // Default public catalog returns Available + Reserved only, hides price_php & medical_notes
-  const pubDefault = await api('GET', '/api/public/kittens');
-  assert.equal(pubDefault.status, 200);
-  assert.ok(pubDefault.data.kittens.length >= 4);
-  for (const k of pubDefault.data.kittens) {
+test('2. Owner-only catalog, shared collectible cat card links, and price-excluded cat export', async () => {
+  // Unauthenticated buyers CANNOT browse catalog or single kitten endpoints
+  const unauthList = await api('GET', '/api/public/kittens');
+  assert.equal(unauthList.status, 401);
+  const unauthBreeds = await api('GET', '/api/public/breeds');
+  assert.equal(unauthBreeds.status, 401);
+  const unauthDetail = await api('GET', '/api/public/kittens/1');
+  assert.equal(unauthDetail.status, 401);
+
+  // Superuser cannot browse owner catalog either
+  const adminCookie = await login('admin', 'admin2026');
+  const adminCatalog = await api('GET', '/api/public/kittens', { cookie: adminCookie });
+  assert.equal(adminCatalog.status, 403);
+
+  // Authenticated co-owner sees ONLY her own cats in catalog (never another owner's cats), with prices & medical notes stripped
+  const hannahCookie = await login('hannah', 'hannya2026');
+  const claireCookie = await login('claire', 'hannya2026');
+
+  const hannahCatalog = await api('GET', '/api/public/kittens', { cookie: hannahCookie });
+  assert.equal(hannahCatalog.status, 200);
+  assert.ok(hannahCatalog.data.kittens.length >= 4);
+  assert.equal(hannahCatalog.data.kittens.some((k) => k.name === 'Cloud'), false, 'Hannah must not see Claire cats');
+  for (const k of hannahCatalog.data.kittens) {
     assert.ok(['Available', 'Reserved'].includes(k.status), `Unexpected default status ${k.status}`);
-    assert.equal('price_php' in k, false, 'Public listing must never expose price_php');
-    assert.equal('medical_notes' in k, false, 'Public listing must never expose medical_notes');
+    assert.equal('price_php' in k, false, 'Catalog listing must never expose price_php');
+    assert.equal('medical_notes' in k, false, 'Catalog listing must never expose medical_notes');
   }
 
-  // Filter for Rehomed & Adult works
-  const pubRehomed = await api('GET', '/api/public/kittens?status=Rehomed');
+  // Filter for Rehomed & Adult works for owner
+  const pubRehomed = await api('GET', '/api/public/kittens?status=Rehomed', { cookie: hannahCookie });
   assert.equal(pubRehomed.status, 200);
   assert.ok(pubRehomed.data.kittens.some((k) => k.name === 'Taro' && k.status === 'Rehomed'));
 
-  const pubAdult = await api('GET', '/api/public/kittens?status=Adult');
+  const pubAdult = await api('GET', '/api/public/kittens?status=Adult', { cookie: hannahCookie });
   assert.equal(pubAdult.status, 200);
   assert.ok(pubAdult.data.kittens.some((k) => k.name === 'Sora' && k.status === 'Adult'));
 
-  // Detail endpoint hides price_php & medical_notes
-  const mochiPub = pubDefault.data.kittens.find((k) => k.name === 'Mochi');
-  const detail = await api('GET', `/api/public/kittens/${mochiPub.id}`);
+  // Detail endpoint hides price_php & medical_notes, and blocks cross-owner access
+  const mochiPub = hannahCatalog.data.kittens.find((k) => k.name === 'Mochi');
+  const detail = await api('GET', `/api/public/kittens/${mochiPub.id}`, { cookie: hannahCookie });
   assert.equal(detail.status, 200);
   assert.equal('price_php' in detail.data.kitten, false);
   assert.equal('medical_notes' in detail.data.kitten, false);
 
+  const claireViewMochi = await api('GET', `/api/public/kittens/${mochiPub.id}`, { cookie: claireCookie });
+  assert.equal(claireViewMochi.status, 404);
+
+  // Unshared / unknown collectible card token returns 404
+  const missingCard = await api('GET', '/api/shared/card/deadbeefdeadbeefdeadbeefdeadbeef');
+  assert.equal(missingCard.status, 404);
+
+  // Cross-owner share/revoke blocked
+  const claireShareMochi = await api('POST', `/api/owner/cats/${mochiPub.id}/share`, { cookie: claireCookie, body: {} });
+  assert.equal(claireShareMochi.status, 404);
+
+  // Owner shares Mochi -> unauthenticated buyer can view ONLY Mochi's card (zero price, zero medical notes)
+  const shareRes = await api('POST', `/api/owner/cats/${mochiPub.id}/share`, { cookie: hannahCookie, body: {} });
+  assert.equal(shareRes.status, 200);
+  const token1 = shareRes.data.share_token;
+  assert.ok(token1 && shareRes.data.share_path === `/card/${token1}`);
+
+  const cardRes = await api('GET', `/api/shared/card/${token1}`);
+  assert.equal(cardRes.status, 200);
+  assert.equal(cardRes.data.card.name, 'Mochi');
+  assert.equal('price_php' in cardRes.data.card, false);
+  assert.equal('medical_notes' in cardRes.data.card, false);
+  assert.equal('share_token' in cardRes.data.card, false);
+
+  // Regenerating invalidates old token and activates new token
+  const regenRes = await api('POST', `/api/owner/cats/${mochiPub.id}/share`, {
+    cookie: hannahCookie,
+    body: { regenerate: true }
+  });
+  assert.equal(regenRes.status, 200);
+  const token2 = regenRes.data.share_token;
+  assert.notEqual(token2, token1);
+  assert.equal((await api('GET', `/api/shared/card/${token1}`)).status, 404);
+  assert.equal((await api('GET', `/api/shared/card/${token2}`)).status, 200);
+
+  // Revoking disables share link
+  const revokeRes = await api('DELETE', `/api/owner/cats/${mochiPub.id}/share`, { cookie: hannahCookie });
+  assert.equal(revokeRes.status, 200);
+  assert.equal((await api('GET', `/api/shared/card/${token2}`)).status, 404);
+
   // Owner export excludes price_php and medical_notes
-  const hannahCookie = await login('hannah', 'hannya2026');
   const exp = await api('GET', `/api/owner/cats/${mochiPub.id}/export`, { cookie: hannahCookie });
   assert.equal(exp.status, 200);
   assert.equal('price_php' in exp.data.export, false);

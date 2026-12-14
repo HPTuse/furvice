@@ -85,6 +85,9 @@ export function createDb(dbPath = ':memory:') {
       price_php REAL CHECK(price_php IS NULL OR price_php >= 0),
       photo_path TEXT DEFAULT NULL,
       placeholder_label TEXT NOT NULL,
+      share_token TEXT DEFAULT NULL,
+      share_enabled INTEGER NOT NULL DEFAULT 0 CHECK(share_enabled IN (0, 1)),
+      shared_at TEXT DEFAULT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -203,6 +206,22 @@ export function createDb(dbPath = ':memory:') {
       updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
       updated_at TEXT NOT NULL
     );
+  `);
+
+  // Idempotent column migration for existing databases
+  const catCols = new Set(db.prepare('PRAGMA table_info(cats)').all().map((c) => c.name));
+  if (!catCols.has('share_token')) {
+    db.exec('ALTER TABLE cats ADD COLUMN share_token TEXT DEFAULT NULL;');
+  }
+  if (!catCols.has('share_enabled')) {
+    db.exec('ALTER TABLE cats ADD COLUMN share_enabled INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!catCols.has('shared_at')) {
+    db.exec('ALTER TABLE cats ADD COLUMN shared_at TEXT DEFAULT NULL;');
+  }
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_cats_share_token
+      ON cats(share_token) WHERE share_token IS NOT NULL;
   `);
 
   return db;

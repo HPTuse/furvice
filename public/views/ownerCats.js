@@ -1,5 +1,6 @@
 import { apiFetch, esc, formatPhp, renderPhotoBox, todayLocal } from '../api.js';
 import { openPhotoEditorModal } from './photoEditor.js';
+import { openShareCardModal } from './shareModal.js';
 
 export async function renderOwnerCats({ root, state }) {
   let feedback = null;
@@ -147,6 +148,7 @@ export async function renderOwnerCats({ root, state }) {
                     <span class="flair-tag">${esc(c.breed_name)}</span>
                     <span class="muted tabular">${esc(c.cat_code)}</span>
                     ${c.status !== 'Adult' ? `<span class="flair-tag ${c.release_ready ? 'positive' : 'negative'}">${c.release_ready ? `Ready (>=${minDays}d)` : `Hold (${c.age_days}/${minDays}d)`}</span>` : ''}
+                    ${c.share_enabled ? '<span class="flair-tag positive">Shared Card</span>' : ''}
                   </div>
                   <h2>${esc(c.name)}</h2>
                   <div class="spec-grid">
@@ -176,6 +178,7 @@ export async function renderOwnerCats({ root, state }) {
                     </div>
                   </div>
                   <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-primary btn-sm share-cat-btn" data-id="${c.id}">Share Card</button>
                     <button type="button" class="btn btn-outline btn-sm edit-cat-btn" data-id="${c.id}">Edit Profile</button>
                     <button type="button" class="btn btn-quiet btn-sm health-cat-btn" data-id="${c.id}">Health Logs (${c.health_log_count})</button>
                     <a href="/api/owner/cats/${c.id}/export?format=html" target="_blank" rel="noopener" class="btn btn-quiet btn-sm">Export Sheet (No Price)</a>
@@ -327,6 +330,26 @@ export async function renderOwnerCats({ root, state }) {
               feedback = { ok: false, msg: err.message };
             }
             await loadAndRender();
+          }
+        });
+      });
+    });
+
+    root.querySelectorAll('.share-cat-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cat = cats.find((c) => c.id === Number(btn.dataset.id));
+        const slot = document.getElementById('cat-modal-slot');
+        if (!cat || !slot) return;
+        let dirty = false;
+        openShareCardModal({
+          slotEl: slot,
+          cat,
+          onUpdated: (patch) => {
+            Object.assign(cat, patch);
+            dirty = true;
+          },
+          onClose: () => {
+            if (dirty) loadAndRender();
           }
         });
       });

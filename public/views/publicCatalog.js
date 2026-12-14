@@ -1,4 +1,5 @@
 import { apiFetch, esc, renderPhotoBox } from '../api.js';
+import { openShareCardModal } from './shareModal.js';
 
 const STATUS_FILTERS = [
   { key: 'active', label: 'Available & Reserved' },
@@ -8,6 +9,24 @@ const STATUS_FILTERS = [
   { key: 'Adult', label: 'Adult Cats' },
   { key: 'all', label: 'All' }
 ];
+
+export function renderPrivateLanding({ root }) {
+  root.innerHTML = `
+    <section class="editorial-hero">
+      <div class="container">
+        <h1>Hannya Cattery</h1>
+        <p class="hero-lead">
+          Individual kitten profiles are shared privately by link when you inquire with our co-owners.
+          No buyer account is needed to open a shared kitten card or review our handover policies.
+        </p>
+        <div class="hero-actions">
+          <a href="/terms" data-link="/terms" class="btn btn-primary">Meetup &amp; Delivery Terms</a>
+          <a href="/login" data-link="/login" class="btn btn-outline">Owner Sign-In</a>
+        </div>
+      </div>
+    </section>
+  `;
+}
 
 export async function renderPublicCatalog({ root, navigate }) {
   const urlParams = new URLSearchParams(window.location.search);
@@ -57,6 +76,7 @@ export async function renderPublicCatalog({ root, navigate }) {
                   <span class="status-label ${statusClass}">${esc(k.status)}</span>
                   <span class="flair-tag">${esc(k.breed_name)}</span>
                   <span class="muted tabular">${esc(k.cat_code)}</span>
+                  ${k.share_enabled ? '<span class="flair-tag positive">Shared</span>' : ''}
                 </div>
                 <h2>${esc(k.name)}</h2>
                 <p class="muted">${esc(k.personality || 'Standard cattery profile available below.')}</p>
@@ -87,8 +107,11 @@ export async function renderPublicCatalog({ root, navigate }) {
                   </div>
                 </div>
                 <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap;">
-                  <span class="muted" style="font-size:13px;">Managed by ${esc(k.owner_display_name)}${k.pickup_area_note ? ` (${esc(k.pickup_area_note)})` : ''} — Price shared in chat</span>
-                  <button type="button" class="btn btn-outline btn-sm view-kitten-btn" data-id="${k.id}">View Full Profile</button>
+                  <span class="muted" style="font-size:13px;">Managed by ${esc(k.owner_display_name)}${k.pickup_area_note ? ` (${esc(k.pickup_area_note)})` : ''} — Price excluded</span>
+                  <div class="tx-actions">
+                    <button type="button" class="btn btn-primary btn-sm share-card-btn" data-id="${k.id}">Share Card</button>
+                    <button type="button" class="btn btn-outline btn-sm view-kitten-btn" data-id="${k.id}">View Profile</button>
+                  </div>
                 </div>
               </div>
             </article>
@@ -100,49 +123,30 @@ export async function renderPublicCatalog({ root, navigate }) {
     listEl.querySelectorAll('.view-kitten-btn').forEach((btn) => {
       btn.addEventListener('click', () => navigate(`/kitten/${btn.dataset.id}`));
     });
+    listEl.querySelectorAll('.share-card-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cat = kittens.find((x) => x.id === Number(btn.dataset.id));
+        const slot = document.getElementById('catalog-share-slot');
+        if (!cat || !slot) return;
+        openShareCardModal({
+          slotEl: slot,
+          cat,
+          onUpdated: () => loadAndRenderList()
+        });
+      });
+    });
   }
 
   root.innerHTML = `
-    <section class="editorial-hero">
+    <section class="editorial-hero" style="padding-top:56px; padding-bottom:44px;">
       <div class="container">
-        <h1>Hannya Cattery Kittens &amp; Lineage Catalog</h1>
+        <h1>Your Owner Catalog</h1>
         <p class="hero-lead">
-          Browse available and reserved kittens, standardized health and diet records, and our meetup and delivery schedule without creating an account.
-          Adoption fees and private inquiries are answered directly via Messenger or phone.
+          Private owner-only catalog of your cats and kittens. Click <strong>Share Card</strong> on any cat to generate a buyer link for that single cat (prices stay hidden).
         </p>
         <div class="hero-actions">
-          <a href="#catalog" id="jump-catalog" class="btn btn-primary">Browse Kittens</a>
-          <a href="/terms" data-link="/terms" class="btn btn-outline">Read Meetup &amp; Delivery Terms</a>
-        </div>
-      </div>
-    </section>
-
-    <section class="section-block" style="padding-top:56px; padding-bottom:56px;">
-      <div class="container split-40-60">
-        <div>
-          <h2 class="section-heading">Meetup &amp; Inquiry Summary</h2>
-          <p class="muted">Clear answers before you message us.</p>
-        </div>
-        <div>
-          <div class="spec-grid" style="margin-top:0; border-top:none; padding-top:0;">
-            <div class="spec-item">
-              <span class="spec-label">Meetup Hours</span>
-              <span class="spec-value">${esc(terms.meetup_hours || '9:00 AM – 4:00 PM')}</span>
-            </div>
-            <div class="spec-item">
-              <span class="spec-label">Service Areas</span>
-              <span class="spec-value">${esc(terms.service_areas || 'Metro Manila')}</span>
-            </div>
-            <div class="spec-item">
-              <span class="spec-label">Pricing Policy</span>
-              <span class="spec-value">Hidden publicly — shared directly by the kitten's co-owner</span>
-            </div>
-            <div class="spec-item">
-              <span class="spec-label">How to Inquire</span>
-              <span class="spec-value">${esc(terms.off_platform_contact || 'Message Hannya Cattery off-platform')}</span>
-            </div>
-          </div>
-          <a href="/terms" data-link="/terms" class="btn btn-quiet btn-sm">Full Meetup &amp; Delivery Terms</a>
+          <a href="#catalog" id="jump-catalog" class="btn btn-primary">Filter Cats</a>
+          <a href="/owner/cats" data-link="/owner/cats" class="btn btn-outline">Manage Cats &amp; Litters</a>
         </div>
       </div>
     </section>
@@ -169,6 +173,7 @@ export async function renderPublicCatalog({ root, navigate }) {
         </div>
 
         <div id="catalog-results"></div>
+        <div id="catalog-share-slot"></div>
       </div>
     </section>
   `;
@@ -227,9 +232,11 @@ export async function renderPublicKittenDetail({ root, navigate }, kittenId) {
   root.innerHTML = `
     <section class="section-compact" style="padding-top:40px; padding-bottom:80px;">
       <div class="container">
-        <div style="margin-bottom:28px;">
-          <button type="button" class="btn btn-quiet btn-sm" id="back-catalog">&larr; Back to Public Catalog</button>
+        <div style="margin-bottom:28px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-quiet btn-sm" id="back-catalog">&larr; Back to Your Catalog</button>
+          <button type="button" class="btn btn-primary btn-sm" id="detail-share-btn">Share Collectible Card</button>
         </div>
+        <div id="detail-share-slot"></div>
 
         <div class="split-40-60">
           <div>
@@ -301,5 +308,10 @@ export async function renderPublicKittenDetail({ root, navigate }, kittenId) {
     </section>
   `;
 
-  document.getElementById('back-catalog').addEventListener('click', () => navigate('/'));
+  document.getElementById('back-catalog').addEventListener('click', () => navigate('/owner/catalog'));
+  document.getElementById('detail-share-btn').addEventListener('click', () => {
+    const slot = document.getElementById('detail-share-slot');
+    if (!slot) return;
+    openShareCardModal({ slotEl: slot, cat: k });
+  });
 }

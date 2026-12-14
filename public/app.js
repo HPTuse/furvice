@@ -5,8 +5,9 @@ import { renderOwnerCats } from './views/ownerCats.js';
 import { renderOwnerFinances } from './views/ownerFinances.js';
 import { renderOwnerReminders } from './views/ownerReminders.js';
 import { renderOwnerReservations } from './views/ownerReservations.js';
-import { renderPublicCatalog, renderPublicKittenDetail } from './views/publicCatalog.js';
+import { renderPrivateLanding, renderPublicCatalog, renderPublicKittenDetail } from './views/publicCatalog.js';
 import { renderPublicTerms } from './views/publicTerms.js';
+import { renderSharedCatCard } from './views/sharedCard.js';
 
 const state = {
   user: null,
@@ -41,11 +42,12 @@ function renderShell(pathname, contentHtml) {
   const isAdmin = state.user && state.user.role === 'superuser';
   const inOwnerArea = pathname.startsWith('/owner');
   const inAdminArea = pathname.startsWith('/admin');
+  const isCardView = pathname.startsWith('/card/');
 
   const headerHtml = `
     <header class="site-header">
       <div class="container header-inner">
-        <a href="/" data-link="/" class="brand-link">
+        <a href="${isOwner ? '/owner/catalog' : '/'}" data-link="${isOwner ? '/owner/catalog' : '/'}" class="brand-link">
           <img src="/assets/logo.jpg" alt="Furvice Hannya Cattery logo" class="brand-logo" />
           <span class="brand-wordmark">
             <span class="brand-title">Furvice</span>
@@ -53,26 +55,29 @@ function renderShell(pathname, contentHtml) {
           </span>
         </a>
         <nav class="main-nav">
-          <a href="/" data-link="/" class="nav-link ${pathname === '/' || pathname.startsWith('/kitten/') ? 'active' : ''}">Public Catalog</a>
+          ${isOwner ? `<a href="/owner/catalog" data-link="/owner/catalog" class="nav-link ${pathname === '/' || pathname === '/owner/catalog' || pathname.startsWith('/kitten/') ? 'active' : ''}">Cat Catalog</a>` : ''}
           <a href="/terms" data-link="/terms" class="nav-link ${pathname === '/terms' ? 'active' : ''}">Meetup &amp; Delivery Terms</a>
-          ${isOwner ? `<a href="/owner/finances" data-link="/owner/finances" class="nav-link ${inOwnerArea ? 'active' : ''}">Owner Workspace</a>` : ''}
+          ${isOwner ? `<a href="/owner/finances" data-link="/owner/finances" class="nav-link ${inOwnerArea && pathname !== '/owner/catalog' ? 'active' : ''}">Owner Workspace</a>` : ''}
           ${isAdmin ? `<a href="/admin" data-link="/admin" class="nav-link ${inAdminArea ? 'active' : ''}">Admin Console</a>` : ''}
-          ${state.user
-            ? `<button type="button" id="btn-logout" class="btn btn-quiet btn-sm">Sign Out</button>`
-            : `<a href="/login" data-link="/login" class="nav-link ${pathname === '/login' ? 'active' : ''}">Owner Sign-In</a>`}
+          ${isCardView && !state.user
+            ? ''
+            : state.user
+              ? `<button type="button" id="btn-logout" class="btn btn-quiet btn-sm">Sign Out</button>`
+              : `<a href="/login" data-link="/login" class="nav-link ${pathname === '/login' ? 'active' : ''}">Owner Sign-In</a>`}
         </nav>
       </div>
     </header>
   `;
 
   let workspaceBarHtml = '';
-  if (isOwner && inOwnerArea) {
+  if (isOwner && (inOwnerArea || pathname === '/' || pathname.startsWith('/kitten/'))) {
     const remSuffix = state.reminderCount > 0 ? ` (${state.reminderCount})` : '';
     workspaceBarHtml = `
       <div class="workspace-bar">
         <div class="container workspace-bar-inner">
           <div class="workspace-tabs">
             <button type="button" data-link="/owner/finances" class="workspace-tab ${pathname === '/owner/finances' || pathname === '/owner' ? 'active' : ''}">Finances</button>
+            <button type="button" data-link="/owner/catalog" class="workspace-tab ${pathname === '/owner/catalog' || pathname === '/' || pathname.startsWith('/kitten/') ? 'active' : ''}">Catalog</button>
             <button type="button" data-link="/owner/cats" class="workspace-tab ${pathname === '/owner/cats' ? 'active' : ''}">Cats &amp; Litters</button>
             <button type="button" data-link="/owner/reservations" class="workspace-tab ${pathname === '/owner/reservations' ? 'active' : ''}">Reservations</button>
             <button type="button" data-link="/owner/reminders" class="workspace-tab ${pathname === '/owner/reminders' ? 'active' : ''}">Reminders &amp; Settings${remSuffix}</button>
@@ -134,8 +139,8 @@ export async function renderApp() {
   const pathname = window.location.pathname;
   const appEl = document.getElementById('app');
 
-  // Guard private routes
-  if (pathname.startsWith('/owner')) {
+  // Guard private routes (including owner-only catalog and /kitten/:id)
+  if (pathname.startsWith('/owner') || pathname.startsWith('/kitten/')) {
     if (!state.user) {
       navigate('/login');
       return;
@@ -162,7 +167,14 @@ export async function renderApp() {
   const ctx = { root, state, navigate, refreshAuth, isStale: () => seq !== currentRenderSeq };
 
   if (pathname === '/' || pathname === '') {
-    await renderPublicCatalog(ctx);
+    if (state.user && state.user.role === 'owner') {
+      await renderPublicCatalog(ctx);
+    } else {
+      renderPrivateLanding(ctx);
+    }
+  } else if (pathname.startsWith('/card/')) {
+    const token = pathname.slice('/card/'.length);
+    await renderSharedCatCard(ctx, token);
   } else if (pathname.startsWith('/kitten/')) {
     const id = pathname.slice('/kitten/'.length);
     await renderPublicKittenDetail(ctx, id);
@@ -172,6 +184,8 @@ export async function renderApp() {
     await renderLoginView(ctx);
   } else if (pathname === '/owner' || pathname === '/owner/finances') {
     await renderOwnerFinances(ctx);
+  } else if (pathname === '/owner/catalog') {
+    await renderPublicCatalog(ctx);
   } else if (pathname === '/owner/cats') {
     await renderOwnerCats(ctx);
   } else if (pathname === '/owner/reservations') {

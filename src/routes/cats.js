@@ -612,6 +612,71 @@ export function registerCatRoutes(router) {
     sendJson(ctx.res, 200, { ok: true });
   });
 
+  router.add('POST', '/api/owner/cats/:id/share', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const id = Number(ctx.params.id);
+    if (!Number.isInteger(id)) return sendError(ctx.res, 400, 'Invalid cat ID.');
+
+    const existing = ctx.db.prepare('SELECT id, cat_code, name, share_token, share_enabled FROM cats WHERE id = ? AND owner_id = ?').get(id, ctx.user.id);
+    if (!existing) return sendError(ctx.res, 404, 'Cat profile not found.');
+
+    const body = await readJsonBody(ctx.req);
+    const regenerate = Boolean(body && body.regenerate);
+    const token = (!existing.share_token || regenerate)
+      ? crypto.randomBytes(16).toString('hex')
+      : existing.share_token;
+    const now = new Date().toISOString();
+
+    ctx.db.prepare(`
+      UPDATE cats SET share_token = ?, share_enabled = 1, shared_at = ?, updated_at = ?
+      WHERE id = ? AND owner_id = ?
+    `).run(token, now, now, id, ctx.user.id);
+
+    logAudit(ctx.db, {
+      ownerId: ctx.user.id,
+      entityType: 'cat',
+      entityId: id,
+      action: 'UPDATE',
+      beforeObj: { share_enabled: existing.share_enabled },
+      afterObj: { share_enabled: 1 },
+      note: regenerate ? 'Regenerated shareable cat card link' : 'Enabled shareable cat card link'
+    });
+
+    sendJson(ctx.res, 200, {
+      share_token: token,
+      share_enabled: 1,
+      shared_at: now,
+      share_path: `/card/${token}`
+    });
+  });
+
+  router.add('DELETE', '/api/owner/cats/:id/share', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const id = Number(ctx.params.id);
+    if (!Number.isInteger(id)) return sendError(ctx.res, 400, 'Invalid cat ID.');
+
+    const existing = ctx.db.prepare('SELECT id, share_enabled FROM cats WHERE id = ? AND owner_id = ?').get(id, ctx.user.id);
+    if (!existing) return sendError(ctx.res, 404, 'Cat profile not found.');
+
+    const now = new Date().toISOString();
+    ctx.db.prepare(`
+      UPDATE cats SET share_token = NULL, share_enabled = 0, shared_at = NULL, updated_at = ?
+      WHERE id = ? AND owner_id = ?
+    `).run(now, id, ctx.user.id);
+
+    logAudit(ctx.db, {
+      ownerId: ctx.user.id,
+      entityType: 'cat',
+      entityId: id,
+      action: 'UPDATE',
+      beforeObj: { share_enabled: existing.share_enabled },
+      afterObj: { share_enabled: 0 },
+      note: 'Revoked shareable cat card link'
+    });
+
+    sendJson(ctx.res, 200, { share_token: null, share_enabled: 0 });
+  });
+
   router.add('GET', '/api/owner/cats/:id/export', async (ctx) => {
     if (!requireOwner(ctx)) return;
     const id = Number(ctx.params.id);

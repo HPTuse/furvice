@@ -518,3 +518,135 @@ test('5. Finances: centavo splitting, negative balance/profit, duplicate guard, 
   assert.ok(rem.data.supply_refills.some((s) => s.supply === 'Cat Food'));
   assert.ok(rem.data.upcoming_releases.some((r) => r.cat_name === 'Yuzu'));
 });
+
+test('6. Undo & Edit recovery: reservation edit, undo handover, undo void, health edit/delete, litter & cat delete', async () => {
+  const hannahCookie = await login('hannah', 'hannya2026');
+  const today = todayIso();
+
+  // 1. Edit Completed reservation typo (e.g. price corrected) and Undo Handover (reopen)
+  const resList = await api('GET', '/api/owner/reservations', { cookie: hannahCookie });
+  const taroRes = resList.data.reservations.find((r) => r.cat_name === 'Taro' && r.status === 'Completed');
+  assert.ok(taroRes);
+
+  // Reject agreed_price_php lower than logged payments (16000)
+  const badPriceEdit = await api('PATCH', `/api/owner/reservations/${taroRes.id}`, {
+    cookie: hannahCookie,
+    body: { agreed_price_php: 10000 }
+  });
+  assert.equal(badPriceEdit.status, 400);
+
+  // Valid edit on Completed reservation succeeds & updates buyer_name / meetup_location
+  const goodEdit = await api('PATCH', `/api/owner/reservations/${taroRes.id}`, {
+    cookie: hannahCookie,
+    body: { buyer_name: 'Marco V. Updated', agreed_price_php: 16500, meetup_location: 'Katipunan Hub' }
+  });
+  assert.equal(goodEdit.status, 200);
+  assert.equal(goodEdit.data.reservation.buyer_name, 'Marco V. Updated');
+  assert.equal(goodEdit.data.reservation.agreed_price_php, 16500);
+
+  // Undo Handover reopens Completed -> Confirmed and Taro -> Reserved
+  const reopen = await api('POST', `/api/owner/reservations/${taroRes.id}/reopen`, {
+    cookie: hannahCookie,
+    body: {}
+  });
+  assert.equal(reopen.status, 200);
+  assert.equal(reopen.data.reservation.status, 'Confirmed');
+  assert.equal(reopen.data.reservation.cat_status, 'Reserved');
+
+  // Cannot reopen twice
+  const reopenTwice = await api('POST', `/api/owner/reservations/${taroRes.id}/reopen`, {
+    cookie: hannahCookie,
+    body: {}
+  });
+  assert.equal(reopenTwice.status, 409);
+
+  // 2. Undo Void restores voided non-linked transaction & balance
+  const txCreate = await api('POST', '/api/owner/finances/transactions', {
+    cookie: hannahCookie,
+    body: {
+      tx_type: 'Expense',
+      amount_php: 750,
+      category: 'Cleaning Supplies',
+      payment_method: 'Cash',
+      tx_date: today,
+      description: 'Undo void test'
+    }
+  });
+  assert.equal(txCreate.status, 201);
+  const newTxId = txCreate.data.transaction.id;
+
+  const beforeVoidSummary = await api('GET', '/api/owner/finances/summary', { cookie: hannahCookie });
+  const voidRes = await api('DELETE', `/api/owner/finances/transactions/${newTxId}`, {
+    cookie: hannahCookie,
+    body: { reason: 'Accidental void' }
+  });
+  assert.equal(voidRes.status, 200);
+
+  const afterVoidSummary = await api('GET', '/api/owner/finances/summary', { cookie: hannahCookie });
+  assert.equal(afterVoidSummary.data.current_balance_php, beforeVoidSummary.data.current_balance_php + 750);
+
+  const restoreRes = await api('POST', `/api/owner/finances/transactions/${newTxId}/restore`, {
+    cookie: hannahCookie,
+    body: {}
+  });
+  assert.equal(restoreRes.status, 200);
+  assert.equal(restoreRes.data.transaction.is_void, 0);
+
+  const afterRestoreSummary = await api('GET', '/api/owner/finances/summary', { cookie: hannahCookie });
+  assert.equal(afterRestoreSummary.data.current_balance_php, beforeVoidSummary.data.current_balance_php);
+
+  // 3. Health log edit & delete, plus cat/litter delete guards
+  const catsRes = await api('GET', '/api/owner/cats', { cookie: hannahCookie });
+  const mochi = catsRes.data.cats.find((c) => c.name === 'Mochi');
+  const hlCreate = await api('POST', `/api/owner/cats/${mochi.id}/health`, {
+    cookie: hannahCookie,
+    body: { log_type: 'Vet Checkup', title: 'Typo check', administered_date: today }
+  });
+  assert.equal(hlCreate.status, 201);
+  const hlId = hlCreate.data.log.id;
+
+  const hlEdit = await api('PATCH', `/api/owner/cats/${mochi.id}/health/${hlId}`, {
+    cookie: hannahCookie,
+    body: { title: 'Corrected checkup', notes: 'All clear' }
+  });
+  assert.equal(hlEdit.status, 200);
+  assert.equal(hlEdit.data.log.title, 'Corrected checkup');
+
+  const hlDel = await api('DELETE', `/api/owner/cats/${mochi.id}/health/${hlId}`, { cookie: hannahCookie });
+  assert.equal(hlDel.status, 200);
+
+  // Non-empty litter cannot be deleted (409), empty litter & clean cat can be deleted (200)
+  const littersRes = await api('GET', '/api/owner/litters', { cookie: hannahCookie });
+  const nonEmptyLitter = littersRes.data.litters.find((l) => l.cats.length > 0);
+  const delNonEmpty = await api('DELETE', `/api/owner/litters/${nonEmptyLitter.id}`, { cookie: hannahCookie });
+  assert.equal(delNonEmpty.status, 409);
+
+  const tempLitter = await api('POST', '/api/owner/litters', {
+    cookie: hannahCookie,
+    body: { litter_name: 'Temp Mistake Litter', litter_date: today, parent_breeds: 'Munchkin' }
+  });
+  assert.equal(tempLitter.status, 201);
+
+  const tempCat = await api('POST', '/api/owner/cats', {
+    cookie: hannahCookie,
+    body: {
+      name: 'TempMistakeCat',
+      breed_id: mochi.breed_id,
+      litter_id: tempLitter.data.litter.id,
+      birth_date: addDaysIso(today, -30),
+      vaccination_summary: 'Pending'
+    }
+  });
+  assert.equal(tempCat.status, 201);
+
+  // Taro has reservation history -> delete blocked (409)
+  const taro = catsRes.data.cats.find((c) => c.name === 'Taro');
+  const delTaro = await api('DELETE', `/api/owner/cats/${taro.id}`, { cookie: hannahCookie });
+  assert.equal(delTaro.status, 409);
+
+  // Delete clean temp cat, then empty temp litter
+  const delTempCat = await api('DELETE', `/api/owner/cats/${tempCat.data.cat.id}`, { cookie: hannahCookie });
+  assert.equal(delTempCat.status, 200);
+  const delTempLitter = await api('DELETE', `/api/owner/litters/${tempLitter.data.litter.id}`, { cookie: hannahCookie });
+  assert.equal(delTempLitter.status, 200);
+});

@@ -1,4 +1,5 @@
 import { requireOwner } from '../auth.js';
+import { logAudit } from '../db.js';
 import { readJsonBody, sendError, sendJson } from '../http.js';
 import { cleanText, isValidIsoDate, todayIso } from '../validators.js';
 
@@ -126,6 +127,39 @@ export function registerLitterRoutes(router) {
     `).run(litterName, litterDate, parentBreeds, motherId, fatherId, notes, id, ctx.user.id);
 
     const updated = ctx.db.prepare('SELECT * FROM litters WHERE id = ?').get(id);
+    logAudit(ctx.db, {
+      ownerId: ctx.user.id,
+      entityType: 'litter',
+      entityId: id,
+      action: 'UPDATE',
+      beforeObj: existing,
+      afterObj: updated
+    });
     sendJson(ctx.res, 200, { litter: updated });
+  });
+
+  router.add('DELETE', '/api/owner/litters/:id', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const id = Number(ctx.params.id);
+    if (!Number.isInteger(id)) return sendError(ctx.res, 400, 'Invalid litter ID.');
+
+    const existing = ctx.db.prepare('SELECT * FROM litters WHERE id = ? AND owner_id = ?').get(id, ctx.user.id);
+    if (!existing) return sendError(ctx.res, 404, 'Litter not found.');
+
+    const catCount = ctx.db.prepare('SELECT COUNT(*) AS cnt FROM cats WHERE litter_id = ?').get(id).cnt;
+    if (catCount > 0) {
+      return sendError(ctx.res, 409, `Cannot delete "${existing.litter_name}" while ${catCount} cat(s) are assigned to it.`);
+    }
+
+    ctx.db.prepare('DELETE FROM litters WHERE id = ? AND owner_id = ?').run(id, ctx.user.id);
+    logAudit(ctx.db, {
+      ownerId: ctx.user.id,
+      entityType: 'litter',
+      entityId: id,
+      action: 'DELETE',
+      beforeObj: existing
+    });
+
+    sendJson(ctx.res, 200, { ok: true });
   });
 }

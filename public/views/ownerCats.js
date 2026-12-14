@@ -1,11 +1,14 @@
 import { apiFetch, esc, formatPhp, renderPhotoBox, todayLocal } from '../api.js';
+import { openPhotoEditorModal } from './photoEditor.js';
 
 export async function renderOwnerCats({ root, state }) {
   let feedback = null;
   let showAddLitter = false;
+  let editingLitter = null;
   let showCatModal = false;
   let editingCat = null;
   let healthModalCat = null;
+  let editingHealthLog = null;
 
   async function loadAndRender() {
     const [breedsRes, littersRes, catsRes] = await Promise.all([
@@ -52,45 +55,45 @@ export async function renderOwnerCats({ root, state }) {
           </div>
         </section>
 
-        ${showAddLitter ? `
+        ${showAddLitter || editingLitter ? `
           <form id="litter-form" class="form-panel" style="margin-top:24px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-              <h3 style="font-size:20px;">Create Litter Group</h3>
+              <h3 style="font-size:20px;">${editingLitter ? `Edit Litter — ${esc(editingLitter.litter_name)}` : 'Create Litter Group'}</h3>
               <button type="button" id="cancel-litter" class="btn btn-quiet btn-sm">Cancel</button>
             </div>
             <div class="form-grid-3">
               <div class="field">
                 <label for="lit-name">Litter Name *</label>
-                <input type="text" id="lit-name" required placeholder="e.g., Spring Fold Litter" />
+                <input type="text" id="lit-name" required value="${editingLitter ? esc(editingLitter.litter_name) : ''}" placeholder="e.g., Spring Fold Litter" />
               </div>
               <div class="field">
                 <label for="lit-date">Litter Date *</label>
-                <input type="date" id="lit-date" required max="${todayLocal()}" value="${todayLocal()}" />
+                <input type="date" id="lit-date" required max="${todayLocal()}" value="${editingLitter ? esc(editingLitter.litter_date) : todayLocal()}" />
               </div>
               <div class="field">
                 <label for="lit-breeds">Breed of Parents *</label>
-                <input type="text" id="lit-breeds" required placeholder="e.g., Scottish Fold x Munchkin" />
+                <input type="text" id="lit-breeds" required value="${editingLitter ? esc(editingLitter.parent_breeds) : ''}" placeholder="e.g., Scottish Fold x Munchkin" />
               </div>
               <div class="field">
                 <label for="lit-mother">Mother Cat (Optional)</label>
                 <select id="lit-mother">
                   <option value="">Unknown / Unlinked</option>
-                  ${cats.map((c) => `<option value="${c.id}">${esc(c.name)} (${esc(c.cat_code)})</option>`).join('')}
+                  ${cats.map((c) => `<option value="${c.id}" ${editingLitter && editingLitter.mother_id === c.id ? 'selected' : ''}>${esc(c.name)} (${esc(c.cat_code)})</option>`).join('')}
                 </select>
               </div>
               <div class="field">
                 <label for="lit-father">Father Cat (Optional)</label>
                 <select id="lit-father">
                   <option value="">Unknown / Unlinked</option>
-                  ${cats.map((c) => `<option value="${c.id}">${esc(c.name)} (${esc(c.cat_code)})</option>`).join('')}
+                  ${cats.map((c) => `<option value="${c.id}" ${editingLitter && editingLitter.father_id === c.id ? 'selected' : ''}>${esc(c.name)} (${esc(c.cat_code)})</option>`).join('')}
                 </select>
               </div>
               <div class="field">
                 <label for="lit-notes">Notes</label>
-                <input type="text" id="lit-notes" placeholder="Optional litter notes" />
+                <input type="text" id="lit-notes" value="${editingLitter ? esc(editingLitter.notes || '') : ''}" placeholder="Optional litter notes" />
               </div>
             </div>
-            <button type="submit" class="btn btn-primary btn-sm" style="margin-top:16px;">Save Litter</button>
+            <button type="submit" class="btn btn-primary btn-sm" style="margin-top:16px;">${editingLitter ? 'Update Litter' : 'Save Litter'}</button>
           </form>
         ` : ''}
 
@@ -99,7 +102,7 @@ export async function renderOwnerCats({ root, state }) {
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Litter Name</th><th>Date</th><th>Breed of Parents</th><th>Members</th><th>Notes</th></tr>
+                <tr><th>Litter Name</th><th>Date</th><th>Breed of Parents</th><th>Members</th><th>Notes</th><th>Actions</th></tr>
               </thead>
               <tbody>
                 ${litters.map((l) => `
@@ -109,8 +112,14 @@ export async function renderOwnerCats({ root, state }) {
                     <td>${esc(l.parent_breeds)}</td>
                     <td>${l.cats.length > 0 ? l.cats.map((c) => esc(c.name)).join(', ') : '<span class="muted">No kittens linked yet</span>'}</td>
                     <td class="muted">${esc(l.notes || '—')}</td>
+                    <td>
+                      <div class="tx-actions">
+                        <button type="button" class="btn btn-quiet btn-sm edit-litter-btn" data-id="${l.id}">Edit</button>
+                        ${l.cats.length === 0 ? `<button type="button" class="btn btn-danger btn-sm del-litter-btn" data-id="${l.id}">Delete</button>` : ''}
+                      </div>
+                    </td>
                   </tr>
-                `).join('') || '<tr><td colspan="5" class="muted">No litters created yet.</td></tr>'}
+                `).join('') || '<tr><td colspan="6" class="muted">No litters created yet.</td></tr>'}
               </tbody>
             </table>
           </div>
@@ -125,9 +134,10 @@ export async function renderOwnerCats({ root, state }) {
                   ${renderPhotoBox(c)}
                   <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
                     <label class="btn btn-quiet btn-sm" style="cursor:pointer;">
-                      Upload Real Photo (&lt;=5MB)
-                      <input type="file" accept=".jpg,.jpeg,.png,.webp" class="cat-photo-input" data-id="${c.id}" style="display:none;" />
+                      Upload &amp; Crop Photo
+                      <input type="file" accept="image/*" class="cat-photo-input" data-id="${c.id}" style="display:none;" />
                     </label>
+                    ${c.photo_path ? `<button type="button" class="btn btn-quiet btn-sm crop-photo-btn" data-id="${c.id}">Crop / Rotate</button>` : ''}
                     ${c.photo_path ? `<button type="button" class="btn btn-quiet btn-sm reset-photo-btn" data-id="${c.id}">Use White Placeholder</button>` : ''}
                   </div>
                 </div>
@@ -169,6 +179,7 @@ export async function renderOwnerCats({ root, state }) {
                     <button type="button" class="btn btn-outline btn-sm edit-cat-btn" data-id="${c.id}">Edit Profile</button>
                     <button type="button" class="btn btn-quiet btn-sm health-cat-btn" data-id="${c.id}">Health Logs (${c.health_log_count})</button>
                     <a href="/api/owner/cats/${c.id}/export?format=html" target="_blank" rel="noopener" class="btn btn-quiet btn-sm">Export Sheet (No Price)</a>
+                    ${c.status !== 'Reserved' ? `<button type="button" class="btn btn-danger btn-sm del-cat-btn" data-id="${c.id}" data-name="${esc(c.name)}">Delete</button>` : ''}
                   </div>
                 </div>
               </article>
@@ -205,32 +216,56 @@ export async function renderOwnerCats({ root, state }) {
       });
     });
 
-    // Litter toggle & submit
+    // Litter toggle, edit, delete & submit
     document.getElementById('btn-toggle-litter').addEventListener('click', async () => {
+      editingLitter = null;
       showAddLitter = !showAddLitter;
       await loadAndRender();
     });
-    if (showAddLitter) {
+    root.querySelectorAll('.edit-litter-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        editingLitter = litters.find((l) => l.id === Number(btn.dataset.id)) || null;
+        showAddLitter = false;
+        await loadAndRender();
+      });
+    });
+    root.querySelectorAll('.del-litter-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await apiFetch(`/api/owner/litters/${btn.dataset.id}`, { method: 'DELETE' });
+          feedback = { ok: true, msg: 'Empty litter group deleted.' };
+        } catch (err) {
+          feedback = { ok: false, msg: err.message };
+        }
+        await loadAndRender();
+      });
+    });
+    if (showAddLitter || editingLitter) {
       document.getElementById('cancel-litter').addEventListener('click', async () => {
         showAddLitter = false;
+        editingLitter = null;
         await loadAndRender();
       });
       document.getElementById('litter-form').addEventListener('submit', async (e) => {
         e.preventDefault();
+        const body = {
+          litter_name: document.getElementById('lit-name').value.trim(),
+          litter_date: document.getElementById('lit-date').value,
+          parent_breeds: document.getElementById('lit-breeds').value.trim(),
+          mother_id: document.getElementById('lit-mother').value || null,
+          father_id: document.getElementById('lit-father').value || null,
+          notes: document.getElementById('lit-notes').value.trim()
+        };
         try {
-          await apiFetch('/api/owner/litters', {
-            method: 'POST',
-            body: {
-              litter_name: document.getElementById('lit-name').value.trim(),
-              litter_date: document.getElementById('lit-date').value,
-              parent_breeds: document.getElementById('lit-breeds').value.trim(),
-              mother_id: document.getElementById('lit-mother').value || null,
-              father_id: document.getElementById('lit-father').value || null,
-              notes: document.getElementById('lit-notes').value.trim()
-            }
-          });
+          if (editingLitter) {
+            await apiFetch(`/api/owner/litters/${editingLitter.id}`, { method: 'PATCH', body });
+            feedback = { ok: true, msg: 'Litter group updated.' };
+          } else {
+            await apiFetch('/api/owner/litters', { method: 'POST', body });
+            feedback = { ok: true, msg: 'Litter group created.' };
+          }
           showAddLitter = false;
-          feedback = { ok: true, msg: 'Litter group created.' };
+          editingLitter = null;
         } catch (err) {
           feedback = { ok: false, msg: err.message };
         }
@@ -238,31 +273,75 @@ export async function renderOwnerCats({ root, state }) {
       });
     }
 
-    // Photo upload & reset
+    // Photo upload (via Crop & Rotate editor) & reset
     root.querySelectorAll('.cat-photo-input').forEach((input) => {
-      input.addEventListener('change', async () => {
+      input.addEventListener('change', () => {
         const file = input.files && input.files[0];
         if (!file) return;
-        const catId = input.dataset.id;
-        if (file.size > 5 * 1024 * 1024) {
-          feedback = { ok: false, msg: 'Image exceeds the 5 MB limit.' };
-          await loadAndRender();
-          return;
-        }
-        const reader = new FileReader();
-        reader.onload = async () => {
-          try {
-            await apiFetch(`/api/owner/cats/${catId}/photo`, {
-              method: 'POST',
-              body: { filename: file.name, data_base64: reader.result }
-            });
-            feedback = { ok: true, msg: 'Photo uploaded.' };
-          } catch (err) {
-            feedback = { ok: false, msg: err.message };
+        const catId = Number(input.dataset.id);
+        const cat = cats.find((c) => c.id === catId);
+        const slot = document.getElementById('cat-modal-slot');
+        openPhotoEditorModal({
+          slotEl: slot,
+          source: file,
+          filename: file.name,
+          catName: cat ? cat.name : 'Kitten',
+          onCancel: () => {
+            input.value = '';
+          },
+          onConfirm: async ({ filename, data_base64 }) => {
+            try {
+              await apiFetch(`/api/owner/cats/${catId}/photo`, {
+                method: 'POST',
+                body: { filename, data_base64 }
+              });
+              feedback = { ok: true, msg: 'Photo cropped, rotated, and uploaded.' };
+            } catch (err) {
+              feedback = { ok: false, msg: err.message };
+            }
+            await loadAndRender();
           }
-          await loadAndRender();
-        };
-        reader.readAsDataURL(file);
+        });
+      });
+    });
+
+    root.querySelectorAll('.crop-photo-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const catId = Number(btn.dataset.id);
+        const cat = cats.find((c) => c.id === catId);
+        if (!cat || !cat.photo_path) return;
+        const slot = document.getElementById('cat-modal-slot');
+        openPhotoEditorModal({
+          slotEl: slot,
+          source: cat.photo_path,
+          filename: `${cat.name}.jpg`,
+          catName: cat.name,
+          onConfirm: async ({ filename, data_base64 }) => {
+            try {
+              await apiFetch(`/api/owner/cats/${catId}/photo`, {
+                method: 'POST',
+                body: { filename, data_base64 }
+              });
+              feedback = { ok: true, msg: 'Updated photo framing.' };
+            } catch (err) {
+              feedback = { ok: false, msg: err.message };
+            }
+            await loadAndRender();
+          }
+        });
+      });
+    });
+
+    root.querySelectorAll('.del-cat-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!window.confirm(`Delete cat profile "${btn.dataset.name}"? (Blocked if this cat has reservation history.)`)) return;
+        try {
+          await apiFetch(`/api/owner/cats/${btn.dataset.id}`, { method: 'DELETE' });
+          feedback = { ok: true, msg: `Deleted profile "${btn.dataset.name}".` };
+        } catch (err) {
+          feedback = { ok: false, msg: err.message };
+        }
+        await loadAndRender();
       });
     });
 
@@ -455,6 +534,7 @@ export async function renderOwnerCats({ root, state }) {
       } else if (healthModalCat) {
         const resLogs = await apiFetch(`/api/owner/cats/${healthModalCat.id}/health`);
         const logs = resLogs.logs || [];
+        const eh = editingHealthLog;
         slot.innerHTML = `
           <div class="modal-backdrop">
             <div class="modal-box">
@@ -463,75 +543,119 @@ export async function renderOwnerCats({ root, state }) {
                 <button type="button" id="close-health-modal" class="btn btn-quiet btn-sm">Close</button>
               </div>
               <form id="health-log-form" class="form-panel">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                  <strong>${eh ? `Edit Entry #${eh.id}` : 'Add Health Entry'}</strong>
+                  ${eh ? '<button type="button" id="cancel-edit-hl" class="btn btn-quiet btn-sm">Cancel Edit</button>' : ''}
+                </div>
                 <div class="form-grid">
                   <div class="field">
                     <label>Type</label>
                     <select id="hl-type">
-                      <option value="Vaccination">Vaccination</option>
-                      <option value="Deworming">Deworming</option>
-                      <option value="Vet Checkup">Vet Checkup</option>
+                      <option value="Vaccination" ${eh && eh.log_type === 'Vaccination' ? 'selected' : ''}>Vaccination</option>
+                      <option value="Deworming" ${eh && eh.log_type === 'Deworming' ? 'selected' : ''}>Deworming</option>
+                      <option value="Vet Checkup" ${eh && eh.log_type === 'Vet Checkup' ? 'selected' : ''}>Vet Checkup</option>
                     </select>
                   </div>
                   <div class="field">
                     <label>Title *</label>
-                    <input type="text" id="hl-title" required placeholder="e.g., 4-in-1 Core Booster" />
+                    <input type="text" id="hl-title" required value="${eh ? esc(eh.title) : ''}" placeholder="e.g., 4-in-1 Core Booster" />
                   </div>
                   <div class="field">
                     <label>Administered Date *</label>
-                    <input type="date" id="hl-date" required min="${esc(healthModalCat.birth_date)}" max="${todayLocal()}" value="${todayLocal()}" />
+                    <input type="date" id="hl-date" required min="${esc(healthModalCat.birth_date)}" max="${todayLocal()}" value="${eh ? esc(eh.administered_date) : todayLocal()}" />
                   </div>
                   <div class="field">
                     <label>Next Due Date (Optional Reminder)</label>
-                    <input type="date" id="hl-due" />
+                    <input type="date" id="hl-due" value="${eh && eh.next_due_date ? esc(eh.next_due_date) : ''}" />
                   </div>
                   <div class="field full">
                     <label>Notes</label>
-                    <input type="text" id="hl-notes" />
+                    <input type="text" id="hl-notes" value="${eh ? esc(eh.notes || '') : ''}" />
                   </div>
                 </div>
-                <button type="submit" class="btn btn-primary btn-sm" style="margin-top:14px;">Log Health Entry</button>
+                <button type="submit" class="btn btn-primary btn-sm" style="margin-top:14px;">${eh ? 'Save Changes' : 'Log Health Entry'}</button>
               </form>
 
-              <table>
-                <thead><tr><th>Type</th><th>Title</th><th>Date</th><th>Next Due</th><th>Notes</th></tr></thead>
-                <tbody>
-                  ${logs.map((l) => `
-                    <tr>
-                      <td>${esc(l.log_type)}</td>
-                      <td>${esc(l.title)}</td>
-                      <td class="tabular">${esc(l.administered_date)}</td>
-                      <td class="tabular">${esc(l.next_due_date || '—')}</td>
-                      <td class="muted">${esc(l.notes || '—')}</td>
-                    </tr>
-                  `).join('') || '<tr><td colspan="5" class="muted">No health logs recorded yet.</td></tr>'}
-                </tbody>
-              </table>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Type</th><th>Title</th><th>Date</th><th>Next Due</th><th>Notes</th><th>Actions</th></tr></thead>
+                  <tbody>
+                    ${logs.map((l) => `
+                      <tr>
+                        <td>${esc(l.log_type)}</td>
+                        <td>${esc(l.title)}</td>
+                        <td class="tabular">${esc(l.administered_date)}</td>
+                        <td class="tabular">${esc(l.next_due_date || '—')}</td>
+                        <td class="muted">${esc(l.notes || '—')}</td>
+                        <td>
+                          <div class="tx-actions">
+                            <button type="button" class="btn btn-quiet btn-sm edit-hl-btn" data-lid="${l.id}">Edit</button>
+                            <button type="button" class="btn btn-danger btn-sm del-hl-btn" data-lid="${l.id}">Delete</button>
+                          </div>
+                        </td>
+                      </tr>
+                    `).join('') || '<tr><td colspan="6" class="muted">No health logs recorded yet.</td></tr>'}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         `;
 
         document.getElementById('close-health-modal').addEventListener('click', () => {
           healthModalCat = null;
+          editingHealthLog = null;
           renderModals();
+        });
+        if (eh) {
+          document.getElementById('cancel-edit-hl').addEventListener('click', () => {
+            editingHealthLog = null;
+            renderModals();
+          });
+        }
+        slot.querySelectorAll('.edit-hl-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            editingHealthLog = logs.find((l) => l.id === Number(btn.dataset.lid)) || null;
+            renderModals();
+          });
+        });
+        slot.querySelectorAll('.del-hl-btn').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            try {
+              await apiFetch(`/api/owner/cats/${healthModalCat.id}/health/${btn.dataset.lid}`, { method: 'DELETE' });
+              if (editingHealthLog && editingHealthLog.id === Number(btn.dataset.lid)) {
+                editingHealthLog = null;
+              }
+              await renderModals();
+            } catch (err) {
+              feedback = { ok: false, msg: err.message };
+              healthModalCat = null;
+              editingHealthLog = null;
+              await loadAndRender();
+            }
+          });
         });
         document.getElementById('health-log-form').addEventListener('submit', async (e) => {
           e.preventDefault();
+          const body = {
+            log_type: document.getElementById('hl-type').value,
+            title: document.getElementById('hl-title').value.trim(),
+            administered_date: document.getElementById('hl-date').value,
+            next_due_date: document.getElementById('hl-due').value || null,
+            notes: document.getElementById('hl-notes').value.trim()
+          };
           try {
-            await apiFetch(`/api/owner/cats/${healthModalCat.id}/health`, {
-              method: 'POST',
-              body: {
-                log_type: document.getElementById('hl-type').value,
-                title: document.getElementById('hl-title').value.trim(),
-                administered_date: document.getElementById('hl-date').value,
-                next_due_date: document.getElementById('hl-due').value || null,
-                notes: document.getElementById('hl-notes').value.trim()
-              }
-            });
-            feedback = { ok: true, msg: 'Health log added.' };
+            if (eh) {
+              await apiFetch(`/api/owner/cats/${healthModalCat.id}/health/${eh.id}`, { method: 'PATCH', body });
+              editingHealthLog = null;
+            } else {
+              await apiFetch(`/api/owner/cats/${healthModalCat.id}/health`, { method: 'POST', body });
+            }
             await renderModals();
           } catch (err) {
             feedback = { ok: false, msg: err.message };
             healthModalCat = null;
+            editingHealthLog = null;
             await loadAndRender();
           }
         });

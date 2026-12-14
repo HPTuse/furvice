@@ -235,7 +235,10 @@ export async function renderOwnerFinances({ root }) {
                       </td>
                       <td>
                         ${t.is_void
-                          ? `<span class="muted" style="font-size:12px;">${esc(t.void_reason)}</span>`
+                          ? `<div style="display:flex; flex-direction:column; gap:6px; align-items:flex-start;">
+                               <span class="muted" style="font-size:12px;">${esc(t.void_reason)}</span>
+                               ${!t.is_reservation_linked ? `<button type="button" class="btn btn-outline btn-sm restore-tx-btn" data-id="${t.id}">Undo Void</button>` : ''}
+                             </div>`
                           : t.is_reservation_linked
                             ? `<span class="muted" style="font-size:12px;">Linked to Reservation #${t.linked_reservation_id}</span>`
                             : `<div class="tx-actions">
@@ -523,6 +526,19 @@ export async function renderOwnerFinances({ root }) {
             body: { reason }
           });
           feedback = { ok: true, msg: `Transaction #${id} voided and recorded in audit history.` };
+        } catch (err) {
+          feedback = { ok: false, msg: err.message };
+        }
+        await loadAndRender();
+      });
+    });
+
+    root.querySelectorAll('.restore-tx-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.dataset.id);
+        try {
+          await apiFetch(`/api/owner/finances/transactions/${id}/restore`, { method: 'POST', body: {} });
+          feedback = { ok: true, msg: `Transaction #${id} restored.` };
         } catch (err) {
           feedback = { ok: false, msg: err.message };
         }

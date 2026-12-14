@@ -507,6 +507,46 @@ export function registerFinanceRoutes(router) {
     sendJson(ctx.res, 200, { ok: true });
   });
 
+  router.add('POST', '/api/owner/finances/transactions/:id/restore', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const id = Number(ctx.params.id);
+    if (!Number.isInteger(id)) return sendError(ctx.res, 400, 'Invalid transaction ID.');
+
+    const existing = ctx.db.prepare('SELECT * FROM transactions WHERE id = ? AND owner_id = ?').get(id, ctx.user.id);
+    if (!existing) return sendError(ctx.res, 404, 'Transaction not found.');
+    if (existing.is_void !== 1) return sendError(ctx.res, 400, 'Only voided transactions can be restored.');
+
+    const linked = ctx.db.prepare('SELECT id FROM reservation_payments WHERE linked_transaction_id = ?').get(id);
+    if (linked) {
+      return sendError(
+        ctx.res,
+        409,
+        'Reservation-linked transactions cannot be restored in Finances.'
+      );
+    }
+
+    withTransaction(ctx.db, () => {
+      const now = new Date().toISOString();
+      ctx.db.prepare(`
+        UPDATE transactions SET is_void = 0, void_reason = '', updated_at = ? WHERE id = ? AND owner_id = ?
+      `).run(now, id, ctx.user.id);
+
+      const after = ctx.db.prepare('SELECT * FROM transactions WHERE id = ?').get(id);
+      logAudit(ctx.db, {
+        ownerId: ctx.user.id,
+        entityType: 'transaction',
+        entityId: id,
+        action: 'UPDATE',
+        beforeObj: existing,
+        afterObj: after,
+        note: 'Undo void: restored transaction'
+      });
+    });
+
+    const restored = ctx.db.prepare('SELECT * FROM transactions WHERE id = ?').get(id);
+    sendJson(ctx.res, 200, { transaction: restored });
+  });
+
   router.add('GET', '/api/owner/finances/audit', async (ctx) => {
     if (!requireOwner(ctx)) return;
     const logs = ctx.db.prepare(`

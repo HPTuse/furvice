@@ -495,6 +495,123 @@ export function registerCatRoutes(router) {
     sendJson(ctx.res, 201, { log: created });
   });
 
+  router.add('PATCH', '/api/owner/cats/:id/health/:logId', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const id = Number(ctx.params.id);
+    const logId = Number(ctx.params.logId);
+    if (!Number.isInteger(id) || !Number.isInteger(logId)) {
+      return sendError(ctx.res, 400, 'Invalid cat or health log ID.');
+    }
+
+    const cat = ctx.db.prepare('SELECT id, birth_date FROM cats WHERE id = ? AND owner_id = ?').get(id, ctx.user.id);
+    if (!cat) return sendError(ctx.res, 404, 'Cat profile not found.');
+
+    const existing = ctx.db.prepare('SELECT * FROM health_logs WHERE id = ? AND cat_id = ? AND owner_id = ?').get(logId, id, ctx.user.id);
+    if (!existing) return sendError(ctx.res, 404, 'Health log not found.');
+
+    const body = await readJsonBody(ctx.req);
+    if (body.weight !== undefined || body.weight_kg !== undefined || body.weight_grams !== undefined) {
+      return sendError(ctx.res, 400, 'Weight logs are not supported in Furvice.');
+    }
+
+    const logType = body.log_type !== undefined ? cleanText(body.log_type, 32) : existing.log_type;
+    const title = body.title !== undefined ? cleanText(body.title, 120) : existing.title;
+    const administeredDate = body.administered_date !== undefined ? cleanText(body.administered_date, 20) : existing.administered_date;
+    const nextDueDate = body.next_due_date !== undefined ? (body.next_due_date ? cleanText(body.next_due_date, 20) : null) : existing.next_due_date;
+    const notes = body.notes !== undefined ? cleanText(body.notes, 400) : existing.notes;
+
+    if (!VALID_HEALTH_LOG_TYPES.includes(logType)) {
+      return sendError(ctx.res, 400, 'Health log type must be Vaccination, Deworming, or Vet Checkup.');
+    }
+    if (!title) return sendError(ctx.res, 400, 'Health log title is required.');
+    if (!isValidIsoDate(administeredDate) || administeredDate > todayIso()) {
+      return sendError(ctx.res, 400, 'Administered date must be valid and on or before today.');
+    }
+    if (administeredDate < cat.birth_date) {
+      return sendError(ctx.res, 400, 'Health log date cannot be before the cat birth date.');
+    }
+    if (nextDueDate !== null) {
+      if (!isValidIsoDate(nextDueDate)) return sendError(ctx.res, 400, 'Invalid next due date.');
+      if (nextDueDate < administeredDate) {
+        return sendError(ctx.res, 400, 'Next due date cannot be earlier than the administered date.');
+      }
+    }
+
+    ctx.db.prepare(`
+      UPDATE health_logs SET log_type = ?, title = ?, administered_date = ?, next_due_date = ?, notes = ?
+      WHERE id = ? AND cat_id = ? AND owner_id = ?
+    `).run(logType, title, administeredDate, nextDueDate, notes, logId, id, ctx.user.id);
+
+    const updated = ctx.db.prepare('SELECT * FROM health_logs WHERE id = ?').get(logId);
+    logAudit(ctx.db, {
+      ownerId: ctx.user.id,
+      entityType: 'health_log',
+      entityId: logId,
+      action: 'UPDATE',
+      beforeObj: existing,
+      afterObj: updated
+    });
+
+    sendJson(ctx.res, 200, { log: updated });
+  });
+
+  router.add('DELETE', '/api/owner/cats/:id/health/:logId', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const id = Number(ctx.params.id);
+    const logId = Number(ctx.params.logId);
+    if (!Number.isInteger(id) || !Number.isInteger(logId)) {
+      return sendError(ctx.res, 400, 'Invalid cat or health log ID.');
+    }
+
+    const existing = ctx.db.prepare('SELECT * FROM health_logs WHERE id = ? AND cat_id = ? AND owner_id = ?').get(logId, id, ctx.user.id);
+    if (!existing) return sendError(ctx.res, 404, 'Health log not found.');
+
+    ctx.db.prepare('DELETE FROM health_logs WHERE id = ? AND cat_id = ? AND owner_id = ?').run(logId, id, ctx.user.id);
+    logAudit(ctx.db, {
+      ownerId: ctx.user.id,
+      entityType: 'health_log',
+      entityId: logId,
+      action: 'DELETE',
+      beforeObj: existing
+    });
+
+    sendJson(ctx.res, 200, { ok: true });
+  });
+
+  router.add('DELETE', '/api/owner/cats/:id', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const id = Number(ctx.params.id);
+    if (!Number.isInteger(id)) return sendError(ctx.res, 400, 'Invalid cat ID.');
+
+    const existing = ctx.db.prepare('SELECT * FROM cats WHERE id = ? AND owner_id = ?').get(id, ctx.user.id);
+    if (!existing) return sendError(ctx.res, 404, 'Cat profile not found.');
+
+    const resCount = ctx.db.prepare('SELECT COUNT(*) AS cnt FROM reservations WHERE cat_id = ?').get(id).cnt;
+    if (resCount > 0) {
+      return sendError(ctx.res, 409, 'Cannot delete a cat that has reservation history. Edit the profile instead.');
+    }
+
+    if (existing.photo_path && existing.photo_path.startsWith('/uploads/')) {
+      const oldFile = path.basename(existing.photo_path);
+      try {
+        fs.unlinkSync(path.join(ctx.uploadsDir, oldFile));
+      } catch {
+        // ignore missing file
+      }
+    }
+
+    ctx.db.prepare('DELETE FROM cats WHERE id = ? AND owner_id = ?').run(id, ctx.user.id);
+    logAudit(ctx.db, {
+      ownerId: ctx.user.id,
+      entityType: 'cat',
+      entityId: id,
+      action: 'DELETE',
+      beforeObj: { cat_code: existing.cat_code, name: existing.name }
+    });
+
+    sendJson(ctx.res, 200, { ok: true });
+  });
+
   router.add('GET', '/api/owner/cats/:id/export', async (ctx) => {
     if (!requireOwner(ctx)) return;
     const id = Number(ctx.params.id);

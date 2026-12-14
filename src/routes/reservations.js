@@ -656,4 +656,181 @@ export function registerReservationRoutes(router) {
       reservation: enrichReservation(ctx.db, updated, ctx.user.rehoming_min_days, todayIso())
     });
   });
+
+  router.add('PATCH', '/api/owner/reservations/:id', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const id = Number(ctx.params.id);
+    if (!Number.isInteger(id)) return sendError(ctx.res, 400, 'Invalid reservation ID.');
+
+    const resRow = ctx.db.prepare(`
+      SELECT r.*, c.birth_date AS cat_birth_date
+      FROM reservations r
+      JOIN cats c ON c.id = r.cat_id
+      WHERE r.id = ? AND r.owner_id = ?
+    `).get(id, ctx.user.id);
+    if (!resRow) return sendError(ctx.res, 404, 'Reservation not found.');
+    if (resRow.status === 'Cancelled') {
+      return sendError(ctx.res, 409, 'Cancelled reservations cannot be edited.');
+    }
+
+    const body = await readJsonBody(ctx.req);
+    const buyerName = body.buyer_name !== undefined ? cleanText(body.buyer_name, 100) : resRow.buyer_name;
+    const buyerContact = body.buyer_contact !== undefined ? cleanText(body.buyer_contact, 120) : resRow.buyer_contact;
+    const paymentPlan = body.payment_plan !== undefined
+      ? (body.payment_plan === 'Full' ? 'Full' : 'Installment')
+      : resRow.payment_plan;
+
+    if (!buyerName) return sendError(ctx.res, 400, 'Buyer name cannot be blank.');
+
+    const agreedPrice = body.agreed_price_php !== undefined
+      ? roundMoney(body.agreed_price_php)
+      : resRow.agreed_price_php;
+    if (!Number.isFinite(agreedPrice) || agreedPrice < 0) {
+      return sendError(ctx.res, 400, 'Agreed price must be zero or positive.');
+    }
+
+    const loggedRow = ctx.db.prepare(`
+      SELECT COALESCE(SUM(amount_php), 0) AS logged_total
+      FROM reservation_payments
+      WHERE reservation_id = ? AND is_void = 0
+    `).get(id);
+    const loggedTotal = roundMoney(loggedRow.logged_total);
+    if (agreedPrice < loggedTotal) {
+      return sendError(
+        ctx.res,
+        400,
+        `Agreed price cannot be lower than already logged active payments (₱${loggedTotal.toFixed(2)}). Void excess payments first.`
+      );
+    }
+
+    const reservationFee = body.reservation_fee_php !== undefined
+      ? roundMoney(body.reservation_fee_php)
+      : Math.min(resRow.reservation_fee_php, agreedPrice);
+    if (!Number.isFinite(reservationFee) || reservationFee < 0 || reservationFee > agreedPrice) {
+      return sendError(ctx.res, 400, 'Reservation fee must be between ₱0 and the agreed price.');
+    }
+
+    let releaseDate = resRow.release_date;
+    if (body.release_date !== undefined) {
+      releaseDate = body.release_date ? cleanText(body.release_date, 20) : null;
+    }
+    if (resRow.status === 'Completed' && !releaseDate) {
+      return sendError(ctx.res, 400, 'Completed reservations require a valid release date.');
+    }
+    if (releaseDate !== null) {
+      if (!isValidIsoDate(releaseDate)) return sendError(ctx.res, 400, 'Invalid release date.');
+      if (releaseDate < resRow.cat_birth_date || releaseDate < resRow.reserved_at) {
+        return sendError(ctx.res, 400, 'Release date cannot be before birth date or reservation date.');
+      }
+      if (ctx.user.strict_rehoming_age === 1 && daysBetween(resRow.cat_birth_date, releaseDate) < ctx.user.rehoming_min_days) {
+        return sendError(
+          ctx.res,
+          400,
+          `Release date is before the ${ctx.user.rehoming_min_days}-day minimum rehoming age.`
+        );
+      }
+    }
+
+    const releaseTime = body.release_time !== undefined ? cleanText(body.release_time, 40) : resRow.release_time;
+    const meetupLocation = body.meetup_location !== undefined ? cleanText(body.meetup_location, 160) : resRow.meetup_location;
+    const meetupNotes = body.meetup_notes !== undefined ? cleanText(body.meetup_notes, 400) : resRow.meetup_notes;
+
+    withTransaction(ctx.db, () => {
+      const now = new Date().toISOString();
+      ctx.db.prepare(`
+        UPDATE reservations SET
+          buyer_name = ?, buyer_contact = ?, agreed_price_php = ?, reservation_fee_php = ?,
+          payment_plan = ?, release_date = ?, release_time = ?, meetup_location = ?,
+          meetup_notes = ?, updated_at = ?
+        WHERE id = ? AND owner_id = ?
+      `).run(
+        buyerName, buyerContact, agreedPrice, reservationFee,
+        paymentPlan, releaseDate, releaseTime, meetupLocation,
+        meetupNotes, now, id, ctx.user.id
+      );
+
+      ctx.db.prepare('UPDATE cats SET price_php = ?, updated_at = ? WHERE id = ? AND owner_id = ?')
+        .run(agreedPrice, now, resRow.cat_id, ctx.user.id);
+
+      logAudit(ctx.db, {
+        ownerId: ctx.user.id,
+        entityType: 'reservation',
+        entityId: id,
+        action: 'UPDATE',
+        beforeObj: {
+          buyer_name: resRow.buyer_name,
+          agreed_price_php: resRow.agreed_price_php,
+          reservation_fee_php: resRow.reservation_fee_php,
+          release_date: resRow.release_date
+        },
+        afterObj: {
+          buyer_name: buyerName,
+          agreed_price_php: agreedPrice,
+          reservation_fee_php: reservationFee,
+          release_date: releaseDate
+        },
+        note: 'Owner edited reservation details'
+      });
+    });
+
+    const updated = ctx.db.prepare(`
+      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.litter_id, b.name AS breed_name
+      FROM reservations r
+      JOIN cats c ON c.id = r.cat_id
+      JOIN breeds b ON b.id = c.breed_id
+      WHERE r.id = ?
+    `).get(id);
+
+    sendJson(ctx.res, 200, { reservation: enrichReservation(ctx.db, updated, ctx.user.rehoming_min_days, todayIso()) });
+  });
+
+  router.add('POST', '/api/owner/reservations/:id/reopen', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const id = Number(ctx.params.id);
+    if (!Number.isInteger(id)) return sendError(ctx.res, 400, 'Invalid reservation ID.');
+
+    const resRow = ctx.db.prepare('SELECT * FROM reservations WHERE id = ? AND owner_id = ?').get(id, ctx.user.id);
+    if (!resRow) return sendError(ctx.res, 404, 'Reservation not found.');
+    if (resRow.status !== 'Completed') {
+      return sendError(ctx.res, 409, 'Only Completed handovers can be reopened.');
+    }
+
+    const activeOther = ctx.db.prepare(`
+      SELECT id FROM reservations WHERE cat_id = ? AND status = 'Confirmed' AND id != ?
+    `).get(resRow.cat_id, id);
+    if (activeOther) {
+      return sendError(ctx.res, 409, 'This kitten already has another active reservation.');
+    }
+
+    withTransaction(ctx.db, () => {
+      const now = new Date().toISOString();
+      ctx.db.prepare(`
+        UPDATE reservations SET status = 'Confirmed', updated_at = ? WHERE id = ? AND owner_id = ?
+      `).run(now, id, ctx.user.id);
+      ctx.db.prepare('UPDATE cats SET status = ?, updated_at = ? WHERE id = ? AND owner_id = ?')
+        .run('Reserved', now, resRow.cat_id, ctx.user.id);
+
+      logAudit(ctx.db, {
+        ownerId: ctx.user.id,
+        entityType: 'reservation',
+        entityId: id,
+        action: 'UPDATE',
+        beforeObj: { status: 'Completed', cat_status: 'Rehomed' },
+        afterObj: { status: 'Confirmed', cat_status: 'Reserved' },
+        note: 'Undo handover: reopened reservation'
+      });
+    });
+
+    const updated = ctx.db.prepare(`
+      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.litter_id, b.name AS breed_name
+      FROM reservations r
+      JOIN cats c ON c.id = r.cat_id
+      JOIN breeds b ON b.id = c.breed_id
+      WHERE r.id = ?
+    `).get(id);
+
+    sendJson(ctx.res, 200, { reservation: enrichReservation(ctx.db, updated, ctx.user.rehoming_min_days, todayIso()) });
+  });
 }

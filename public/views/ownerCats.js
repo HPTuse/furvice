@@ -1,4 +1,4 @@
-import { apiFetch, esc, formatPhp, renderPhotoBox, todayLocal } from '../api.js';
+import { apiFetch, esc, formatPhp, getSavedViewMode, renderPhotoBox, renderViewToggleHtml, saveViewMode, todayLocal } from '../api.js';
 import { openPhotoEditorModal } from './photoEditor.js';
 import { openShareCardModal } from './shareModal.js';
 
@@ -10,6 +10,7 @@ export async function renderOwnerCats({ root, state }) {
   let editingCat = null;
   let healthModalCat = null;
   let editingHealthLog = null;
+  let viewMode = getSavedViewMode('furvice_view_cats');
 
   async function loadAndRender() {
     const [breedsRes, littersRes, catsRes] = await Promise.all([
@@ -127,67 +128,11 @@ export async function renderOwnerCats({ root, state }) {
         </section>
 
         <section style="padding:28px 0;">
-          <h2 style="font-size:22px; margin-bottom:14px;">Your Cats &amp; Kittens (${cats.length})</h2>
-          <div class="catalog-list">
-            ${cats.map((c) => `
-              <article class="catalog-row">
-                <div>
-                  ${renderPhotoBox(c)}
-                  <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
-                    <label class="btn btn-quiet btn-sm" style="cursor:pointer;">
-                      Upload &amp; Crop Photo
-                      <input type="file" accept="image/*" class="cat-photo-input" data-id="${c.id}" style="display:none;" />
-                    </label>
-                    ${c.photo_path ? `<button type="button" class="btn btn-quiet btn-sm crop-photo-btn" data-id="${c.id}">Crop / Rotate</button>` : ''}
-                    ${c.photo_path ? `<button type="button" class="btn btn-quiet btn-sm reset-photo-btn" data-id="${c.id}">Use White Placeholder</button>` : ''}
-                  </div>
-                </div>
-                <div>
-                  <div class="catalog-row-meta">
-                    <span class="status-label status-${c.status.toLowerCase()}">${esc(c.status)}</span>
-                    <span class="flair-tag">${esc(c.breed_name)}</span>
-                    <span class="muted tabular">${esc(c.cat_code)}</span>
-                    ${c.status !== 'Adult' ? `<span class="flair-tag ${c.release_ready ? 'positive' : 'negative'}">${c.release_ready ? `Ready (>=${minDays}d)` : `Hold (${c.age_days}/${minDays}d)`}</span>` : ''}
-                    ${c.share_enabled ? '<span class="flair-tag positive">Shared Card</span>' : ''}
-                  </div>
-                  <h2>${esc(c.name)}</h2>
-                  <div class="spec-grid">
-                    <div class="spec-item">
-                      <span class="spec-label">Birth Date &amp; Age</span>
-                      <span class="spec-value tabular">${esc(c.birth_date)} (${esc(c.age_label)})</span>
-                    </div>
-                    <div class="spec-item">
-                      <span class="spec-label">Private Price (Hidden Publicly)</span>
-                      <span class="spec-value tabular">${c.price_php !== null ? esc(formatPhp(c.price_php)) : '—'}</span>
-                    </div>
-                    <div class="spec-item">
-                      <span class="spec-label">Litter &amp; Parents</span>
-                      <span class="spec-value">${esc(c.litter_name || 'No litter')} — ${esc(c.mother_label)} &times; ${esc(c.father_label)}</span>
-                    </div>
-                    <div class="spec-item">
-                      <span class="spec-label">Vaccination &amp; Deworming</span>
-                      <span class="spec-value">${esc(c.vaccination_summary)}</span>
-                    </div>
-                    <div class="spec-item">
-                      <span class="spec-label">Diet &amp; Papers</span>
-                      <span class="spec-value">${esc(c.diet || '—')} | ${esc(c.registration_papers || '—')}</span>
-                    </div>
-                    <div class="spec-item">
-                      <span class="spec-label">Private Medical Notes</span>
-                      <span class="spec-value">${esc(c.medical_notes || '—')}</span>
-                    </div>
-                  </div>
-                  <div style="display:flex; gap:10px; flex-wrap:wrap;">
-                    <button type="button" class="btn btn-primary btn-sm share-cat-btn" data-id="${c.id}">Share Card</button>
-                    <button type="button" class="btn btn-outline btn-sm edit-cat-btn" data-id="${c.id}">Edit Profile</button>
-                    <button type="button" class="btn btn-quiet btn-sm health-cat-btn" data-id="${c.id}">Health Logs (${c.health_log_count})</button>
-                    <a href="/api/owner/cats/${c.id}/export?format=html" target="_blank" rel="noopener" class="btn btn-quiet btn-sm">Export Sheet (No Price)</a>
-                    ${c.status !== 'Reserved' ? `<button type="button" class="btn btn-danger btn-sm del-cat-btn" data-id="${c.id}" data-name="${esc(c.name)}">Delete</button>` : ''}
-                  </div>
-                </div>
-              </article>
-            `).join('') || '<p class="muted">No cats added yet.</p>'}
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:14px;">
+            <h2 style="font-size:22px; margin:0;">Your Cats &amp; Kittens (${cats.length})</h2>
+            <div id="cats-view-toggle">${renderViewToggleHtml(viewMode)}</div>
           </div>
+          <div id="cats-collection"></div>
         </section>
 
         <div id="cat-modal-slot"></div>
@@ -276,131 +221,276 @@ export async function renderOwnerCats({ root, state }) {
       });
     }
 
-    // Photo upload (via Crop & Rotate editor) & reset
-    root.querySelectorAll('.cat-photo-input').forEach((input) => {
-      input.addEventListener('change', () => {
-        const file = input.files && input.files[0];
-        if (!file) return;
-        const catId = Number(input.dataset.id);
-        const cat = cats.find((c) => c.id === catId);
-        const slot = document.getElementById('cat-modal-slot');
-        openPhotoEditorModal({
-          slotEl: slot,
-          source: file,
-          filename: file.name,
-          catName: cat ? cat.name : 'Kitten',
-          onCancel: () => {
-            input.value = '';
-          },
-          onConfirm: async ({ filename, data_base64 }) => {
-            try {
-              await apiFetch(`/api/owner/cats/${catId}/photo`, {
-                method: 'POST',
-                body: { filename, data_base64 }
-              });
-              feedback = { ok: true, msg: 'Photo cropped, rotated, and uploaded.' };
-            } catch (err) {
-              feedback = { ok: false, msg: err.message };
+    function renderCatsCollection() {
+      const container = document.getElementById('cats-collection');
+      if (!container) return;
+
+      if (cats.length === 0) {
+        container.innerHTML = '<p class="muted">No cats added yet.</p>';
+        return;
+      }
+
+      if (viewMode === 'grid') {
+        container.innerHTML = `
+          <div class="catalog-grid">
+            ${cats.map((c) => `
+              <article class="catalog-grid-card">
+                <div>
+                  ${renderPhotoBox(c)}
+                  <div class="catalog-grid-photo-actions">
+                    <label class="btn btn-quiet btn-sm" style="cursor:pointer;">
+                      Upload &amp; Crop
+                      <input type="file" accept="image/*" class="cat-photo-input" data-id="${c.id}" style="display:none;" />
+                    </label>
+                    ${c.photo_path ? `<button type="button" class="btn btn-quiet btn-sm crop-photo-btn" data-id="${c.id}">Crop</button>` : ''}
+                    ${c.photo_path ? `<button type="button" class="btn btn-quiet btn-sm reset-photo-btn" data-id="${c.id}">Placeholder</button>` : ''}
+                  </div>
+                </div>
+                <div class="catalog-grid-body">
+                  <div class="catalog-row-meta" style="margin-bottom:0;">
+                    <span class="status-label status-${c.status.toLowerCase()}">${esc(c.status)}</span>
+                    <span class="flair-tag">${esc(c.breed_name)}</span>
+                    <span class="muted tabular" style="font-size:12px;">${esc(c.cat_code)}</span>
+                    ${c.status !== 'Adult' ? `<span class="flair-tag ${c.release_ready ? 'positive' : 'negative'}">${c.release_ready ? `Ready` : `Hold ${c.age_days}/${minDays}d`}</span>` : ''}
+                    ${c.share_enabled ? '<span class="flair-tag positive">Shared Card</span>' : ''}
+                  </div>
+                  <h2>${esc(c.name)}</h2>
+                  <div class="catalog-grid-specs">
+                    <div class="catalog-grid-spec-row">
+                      <span class="spec-label">Age</span>
+                      <span class="spec-value tabular">${esc(c.age_label)} (${esc(c.birth_date)})</span>
+                    </div>
+                    <div class="catalog-grid-spec-row">
+                      <span class="spec-label">Private Price</span>
+                      <span class="spec-value tabular">${c.price_php !== null ? esc(formatPhp(c.price_php)) : '—'}</span>
+                    </div>
+                    <div class="catalog-grid-spec-row">
+                      <span class="spec-label">Litter</span>
+                      <span class="spec-value">${esc(c.litter_name || 'No litter')}</span>
+                    </div>
+                    <div class="catalog-grid-spec-row">
+                      <span class="spec-label">Vaccination</span>
+                      <span class="spec-value">${esc(c.vaccination_summary)}</span>
+                    </div>
+                  </div>
+                  <div class="catalog-grid-actions">
+                    <button type="button" class="btn btn-primary btn-sm share-cat-btn" data-id="${c.id}">Share Card</button>
+                    <button type="button" class="btn btn-outline btn-sm edit-cat-btn" data-id="${c.id}">Edit</button>
+                    <button type="button" class="btn btn-quiet btn-sm health-cat-btn" data-id="${c.id}">Health (${c.health_log_count})</button>
+                    <a href="/api/owner/cats/${c.id}/export?format=html" target="_blank" rel="noopener" class="btn btn-quiet btn-sm">Export</a>
+                    ${c.status !== 'Reserved' ? `<button type="button" class="btn btn-danger btn-sm del-cat-btn" data-id="${c.id}" data-name="${esc(c.name)}">Delete</button>` : ''}
+                  </div>
+                </div>
+              </article>
+            `).join('')}
+          </div>
+        `;
+      } else {
+        container.innerHTML = `
+          <div class="catalog-list">
+            ${cats.map((c) => `
+              <article class="catalog-row">
+                <div>
+                  ${renderPhotoBox(c)}
+                  <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
+                    <label class="btn btn-quiet btn-sm" style="cursor:pointer;">
+                      Upload &amp; Crop Photo
+                      <input type="file" accept="image/*" class="cat-photo-input" data-id="${c.id}" style="display:none;" />
+                    </label>
+                    ${c.photo_path ? `<button type="button" class="btn btn-quiet btn-sm crop-photo-btn" data-id="${c.id}">Crop / Rotate</button>` : ''}
+                    ${c.photo_path ? `<button type="button" class="btn btn-quiet btn-sm reset-photo-btn" data-id="${c.id}">Use White Placeholder</button>` : ''}
+                  </div>
+                </div>
+                <div>
+                  <div class="catalog-row-meta">
+                    <span class="status-label status-${c.status.toLowerCase()}">${esc(c.status)}</span>
+                    <span class="flair-tag">${esc(c.breed_name)}</span>
+                    <span class="muted tabular">${esc(c.cat_code)}</span>
+                    ${c.status !== 'Adult' ? `<span class="flair-tag ${c.release_ready ? 'positive' : 'negative'}">${c.release_ready ? `Ready (>=${minDays}d)` : `Hold (${c.age_days}/${minDays}d)`}</span>` : ''}
+                    ${c.share_enabled ? '<span class="flair-tag positive">Shared Card</span>' : ''}
+                  </div>
+                  <h2>${esc(c.name)}</h2>
+                  <div class="spec-grid">
+                    <div class="spec-item">
+                      <span class="spec-label">Birth Date &amp; Age</span>
+                      <span class="spec-value tabular">${esc(c.birth_date)} (${esc(c.age_label)})</span>
+                    </div>
+                    <div class="spec-item">
+                      <span class="spec-label">Private Price (Hidden Publicly)</span>
+                      <span class="spec-value tabular">${c.price_php !== null ? esc(formatPhp(c.price_php)) : '—'}</span>
+                    </div>
+                    <div class="spec-item">
+                      <span class="spec-label">Litter &amp; Parents</span>
+                      <span class="spec-value">${esc(c.litter_name || 'No litter')} — ${esc(c.mother_label)} &times; ${esc(c.father_label)}</span>
+                    </div>
+                    <div class="spec-item">
+                      <span class="spec-label">Vaccination &amp; Deworming</span>
+                      <span class="spec-value">${esc(c.vaccination_summary)}</span>
+                    </div>
+                    <div class="spec-item">
+                      <span class="spec-label">Diet &amp; Papers</span>
+                      <span class="spec-value">${esc(c.diet || '—')} | ${esc(c.registration_papers || '—')}</span>
+                    </div>
+                    <div class="spec-item">
+                      <span class="spec-label">Private Medical Notes</span>
+                      <span class="spec-value">${esc(c.medical_notes || '—')}</span>
+                    </div>
+                  </div>
+                  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-primary btn-sm share-cat-btn" data-id="${c.id}">Share Card</button>
+                    <button type="button" class="btn btn-outline btn-sm edit-cat-btn" data-id="${c.id}">Edit Profile</button>
+                    <button type="button" class="btn btn-quiet btn-sm health-cat-btn" data-id="${c.id}">Health Logs (${c.health_log_count})</button>
+                    <a href="/api/owner/cats/${c.id}/export?format=html" target="_blank" rel="noopener" class="btn btn-quiet btn-sm">Export Sheet (No Price)</a>
+                    ${c.status !== 'Reserved' ? `<button type="button" class="btn btn-danger btn-sm del-cat-btn" data-id="${c.id}" data-name="${esc(c.name)}">Delete</button>` : ''}
+                  </div>
+                </div>
+              </article>
+            `).join('')}
+          </div>
+        `;
+      }
+
+      container.querySelectorAll('.cat-photo-input').forEach((input) => {
+        input.addEventListener('change', () => {
+          const file = input.files && input.files[0];
+          if (!file) return;
+          const catId = Number(input.dataset.id);
+          const cat = cats.find((c) => c.id === catId);
+          const slot = document.getElementById('cat-modal-slot');
+          openPhotoEditorModal({
+            slotEl: slot,
+            source: file,
+            filename: file.name,
+            catName: cat ? cat.name : 'Kitten',
+            onCancel: () => {
+              input.value = '';
+            },
+            onConfirm: async ({ filename, data_base64 }) => {
+              try {
+                await apiFetch(`/api/owner/cats/${catId}/photo`, {
+                  method: 'POST',
+                  body: { filename, data_base64 }
+                });
+                feedback = { ok: true, msg: 'Photo cropped, rotated, and uploaded.' };
+              } catch (err) {
+                feedback = { ok: false, msg: err.message };
+              }
+              await loadAndRender();
             }
-            await loadAndRender();
-          }
+          });
         });
       });
-    });
 
-    root.querySelectorAll('.crop-photo-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const catId = Number(btn.dataset.id);
-        const cat = cats.find((c) => c.id === catId);
-        if (!cat || !cat.photo_path) return;
-        const slot = document.getElementById('cat-modal-slot');
-        openPhotoEditorModal({
-          slotEl: slot,
-          source: cat.photo_path,
-          filename: `${cat.name}.jpg`,
-          catName: cat.name,
-          onConfirm: async ({ filename, data_base64 }) => {
-            try {
-              await apiFetch(`/api/owner/cats/${catId}/photo`, {
-                method: 'POST',
-                body: { filename, data_base64 }
-              });
-              feedback = { ok: true, msg: 'Updated photo framing.' };
-            } catch (err) {
-              feedback = { ok: false, msg: err.message };
+      container.querySelectorAll('.crop-photo-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const catId = Number(btn.dataset.id);
+          const cat = cats.find((c) => c.id === catId);
+          if (!cat || !cat.photo_path) return;
+          const slot = document.getElementById('cat-modal-slot');
+          openPhotoEditorModal({
+            slotEl: slot,
+            source: cat.photo_path,
+            filename: `${cat.name}.jpg`,
+            catName: cat.name,
+            onConfirm: async ({ filename, data_base64 }) => {
+              try {
+                await apiFetch(`/api/owner/cats/${catId}/photo`, {
+                  method: 'POST',
+                  body: { filename, data_base64 }
+                });
+                feedback = { ok: true, msg: 'Updated photo framing.' };
+              } catch (err) {
+                feedback = { ok: false, msg: err.message };
+              }
+              await loadAndRender();
             }
-            await loadAndRender();
-          }
+          });
         });
       });
-    });
 
-    root.querySelectorAll('.share-cat-btn').forEach((btn) => {
+      container.querySelectorAll('.share-cat-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const cat = cats.find((c) => c.id === Number(btn.dataset.id));
+          const slot = document.getElementById('cat-modal-slot');
+          if (!cat || !slot) return;
+          let dirty = false;
+          openShareCardModal({
+            slotEl: slot,
+            cat,
+            onUpdated: (patch) => {
+              Object.assign(cat, patch);
+              dirty = true;
+            },
+            onClose: () => {
+              if (dirty) loadAndRender();
+            }
+          });
+        });
+      });
+
+      container.querySelectorAll('.del-cat-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          if (!window.confirm(`Delete cat profile "${btn.dataset.name}"? (Blocked if this cat has reservation history.)`)) return;
+          try {
+            await apiFetch(`/api/owner/cats/${btn.dataset.id}`, { method: 'DELETE' });
+            feedback = { ok: true, msg: `Deleted profile "${btn.dataset.name}".` };
+          } catch (err) {
+            feedback = { ok: false, msg: err.message };
+          }
+          await loadAndRender();
+        });
+      });
+
+      container.querySelectorAll('.reset-photo-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            await apiFetch(`/api/owner/cats/${btn.dataset.id}/photo`, { method: 'DELETE' });
+            feedback = { ok: true, msg: 'Reverted to white text placeholder.' };
+          } catch (err) {
+            feedback = { ok: false, msg: err.message };
+          }
+          await loadAndRender();
+        });
+      });
+
+      container.querySelectorAll('.edit-cat-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          editingCat = cats.find((c) => c.id === Number(btn.dataset.id)) || null;
+          showCatModal = true;
+          renderModals();
+        });
+      });
+
+      container.querySelectorAll('.health-cat-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          healthModalCat = cats.find((c) => c.id === Number(btn.dataset.id)) || null;
+          await renderModals();
+        });
+      });
+    }
+
+    root.querySelectorAll('#cats-view-toggle .view-toggle-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const cat = cats.find((c) => c.id === Number(btn.dataset.id));
-        const slot = document.getElementById('cat-modal-slot');
-        if (!cat || !slot) return;
-        let dirty = false;
-        openShareCardModal({
-          slotEl: slot,
-          cat,
-          onUpdated: (patch) => {
-            Object.assign(cat, patch);
-            dirty = true;
-          },
-          onClose: () => {
-            if (dirty) loadAndRender();
-          }
+        const next = btn.dataset.viewMode;
+        if (next === viewMode) return;
+        viewMode = next;
+        saveViewMode(viewMode, 'furvice_view_cats');
+        root.querySelectorAll('#cats-view-toggle .view-toggle-btn').forEach((b) => {
+          const active = b.dataset.viewMode === viewMode;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-pressed', active ? 'true' : 'false');
         });
+        renderCatsCollection();
       });
     });
 
-    root.querySelectorAll('.del-cat-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        if (!window.confirm(`Delete cat profile "${btn.dataset.name}"? (Blocked if this cat has reservation history.)`)) return;
-        try {
-          await apiFetch(`/api/owner/cats/${btn.dataset.id}`, { method: 'DELETE' });
-          feedback = { ok: true, msg: `Deleted profile "${btn.dataset.name}".` };
-        } catch (err) {
-          feedback = { ok: false, msg: err.message };
-        }
-        await loadAndRender();
-      });
-    });
-
-    root.querySelectorAll('.reset-photo-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        try {
-          await apiFetch(`/api/owner/cats/${btn.dataset.id}/photo`, { method: 'DELETE' });
-          feedback = { ok: true, msg: 'Reverted to white text placeholder.' };
-        } catch (err) {
-          feedback = { ok: false, msg: err.message };
-        }
-        await loadAndRender();
-      });
-    });
-
-    // Modals
     document.getElementById('btn-new-cat').addEventListener('click', () => {
       editingCat = null;
       showCatModal = true;
       renderModals();
     });
 
-    root.querySelectorAll('.edit-cat-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        editingCat = cats.find((c) => c.id === Number(btn.dataset.id)) || null;
-        showCatModal = true;
-        renderModals();
-      });
-    });
-
-    root.querySelectorAll('.health-cat-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        healthModalCat = cats.find((c) => c.id === Number(btn.dataset.id)) || null;
-        await renderModals();
-      });
-    });
+    renderCatsCollection();
 
     async function renderModals() {
       const slot = document.getElementById('cat-modal-slot');

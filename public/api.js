@@ -56,3 +56,47 @@ export function renderPhotoBox(cat) {
   const label = cat.placeholder_label || `Photo Placeholder — ${cat.name} (${cat.breed_name || ''})`;
   return `<div class="photo-frame"><div class="photo-placeholder">${esc(label)}</div></div>`;
 }
+
+export function getSavedViewMode(key = 'furvice_view_mode') {
+  try {
+    return window.localStorage.getItem(key) === 'grid' ? 'grid' : 'list';
+  } catch {
+    return 'list';
+  }
+}
+
+export function saveViewMode(mode, key = 'furvice_view_mode') {
+  try {
+    window.localStorage.setItem(key, mode === 'grid' ? 'grid' : 'list');
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+export function renderViewToggleHtml(currentMode = 'list') {
+  const isList = currentMode !== 'grid';
+  return `
+    <div class="view-toggle" role="group" aria-label="Layout view">
+      <button type="button" class="view-toggle-btn ${isList ? 'active' : ''}" data-view-mode="list" aria-pressed="${isList ? 'true' : 'false'}" title="List view">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="8" y1="6" x2="21" y2="6" />
+          <line x1="8" y1="12" x2="21" y2="12" />
+          <line x1="8" y1="18" x2="21" y2="18" />
+          <line x1="3" y1="6" x2="3.01" y2="6" />
+          <line x1="3" y1="12" x2="3.01" y2="12" />
+          <line x1="3" y1="18" x2="3.01" y2="18" />
+        </svg>
+        <span>List</span>
+      </button>
+      <button type="button" class="view-toggle-btn ${!isList ? 'active' : ''}" data-view-mode="grid" aria-pressed="${!isList ? 'true' : 'false'}" title="Grid view">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" />
+          <rect x="14" y="3" width="7" height="7" />
+          <rect x="14" y="14" width="7" height="7" />
+          <rect x="3" y="14" width="7" height="7" />
+        </svg>
+        <span>Grid</span>
+      </button>
+    </div>
+  `;
+}

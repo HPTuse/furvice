@@ -1,4 +1,4 @@
-import { apiFetch, esc, renderPhotoBox } from '../api.js';
+import { apiFetch, esc, getSavedViewMode, renderPhotoBox, renderViewToggleHtml, saveViewMode } from '../api.js';
 import { openShareCardModal } from './shareModal.js';
 
 const STATUS_FILTERS = [
@@ -33,23 +33,16 @@ export async function renderPublicCatalog({ root, navigate }) {
   let statusFilter = urlParams.get('status') || 'active';
   let breedFilter = urlParams.get('breed') || 'all';
   let searchFilter = urlParams.get('q') || '';
+  let viewMode = getSavedViewMode('furvice_view_catalog');
+  let cachedKittens = [];
 
-  const [breedsData, termsData] = await Promise.all([
-    apiFetch('/api/public/breeds'),
-    apiFetch('/api/public/terms')
+  const [breedsData] = await Promise.all([
+    apiFetch('/api/public/breeds')
   ]);
 
   const breeds = breedsData.breeds || [];
-  const terms = termsData.terms || {};
 
-  async function loadAndRenderList() {
-    const q = new URLSearchParams();
-    q.set('status', statusFilter);
-    if (breedFilter !== 'all') q.set('breed', breedFilter);
-    if (searchFilter.trim()) q.set('q', searchFilter.trim());
-
-    const data = await apiFetch(`/api/public/kittens?${q.toString()}`);
-    const kittens = data.kittens || [];
+  function renderResults(kittens) {
     const listEl = document.getElementById('catalog-results');
     if (!listEl) return;
 
@@ -62,70 +55,117 @@ export async function renderPublicCatalog({ root, navigate }) {
       return;
     }
 
-    listEl.innerHTML = `
-      <div class="catalog-list">
-        ${kittens.map((k) => {
-          const statusClass = `status-${k.status.toLowerCase()}`;
-          return `
-            <article class="catalog-row">
-              <div>
+    if (viewMode === 'grid') {
+      listEl.innerHTML = `
+        <div class="catalog-grid">
+          ${kittens.map((k) => {
+            const statusClass = `status-${k.status.toLowerCase()}`;
+            return `
+              <article class="catalog-grid-card">
                 ${renderPhotoBox(k)}
-              </div>
-              <div>
-                <div class="catalog-row-meta">
-                  <span class="status-label ${statusClass}">${esc(k.status)}</span>
-                  <span class="flair-tag">${esc(k.breed_name)}</span>
-                  <span class="muted tabular">${esc(k.cat_code)}</span>
-                  ${k.share_enabled ? '<span class="flair-tag positive">Shared</span>' : ''}
-                </div>
-                <h2>${esc(k.name)}</h2>
-                <p class="muted">${esc(k.personality || 'Standard cattery profile available below.')}</p>
-                <div class="spec-grid">
-                  <div class="spec-item">
-                    <span class="spec-label">Color &amp; Sex</span>
-                    <span class="spec-value">${esc(k.color || '—')} / ${esc(k.sex || '—')}</span>
+                <div class="catalog-grid-body">
+                  <div class="catalog-row-meta" style="margin-bottom:0;">
+                    <span class="status-label ${statusClass}">${esc(k.status)}</span>
+                    <span class="flair-tag">${esc(k.breed_name)}</span>
+                    <span class="muted tabular" style="font-size:12px;">${esc(k.cat_code)}</span>
+                    ${k.share_enabled ? '<span class="flair-tag positive">Shared</span>' : ''}
                   </div>
-                  <div class="spec-item">
-                    <span class="spec-label">Age &amp; Birth Date</span>
-                    <span class="spec-value tabular">${esc(k.age_label)} (${esc(k.birth_date)})</span>
+                  <h2>${esc(k.name)}</h2>
+                  <p class="muted" style="font-size:13px; margin:0;">${esc(k.personality || 'Standard cattery profile available below.')}</p>
+                  <div class="catalog-grid-specs">
+                    <div class="catalog-grid-spec-row">
+                      <span class="spec-label">Color / Sex</span>
+                      <span class="spec-value">${esc(k.color || '—')} / ${esc(k.sex || '—')}</span>
+                    </div>
+                    <div class="catalog-grid-spec-row">
+                      <span class="spec-label">Age</span>
+                      <span class="spec-value tabular">${esc(k.age_label)}</span>
+                    </div>
+                    <div class="catalog-grid-spec-row">
+                      <span class="spec-label">Vaccination</span>
+                      <span class="spec-value">${esc(k.vaccination_summary || '—')}</span>
+                    </div>
+                    <div class="catalog-grid-spec-row">
+                      <span class="spec-label">Release</span>
+                      <span class="spec-value">${k.release_ready ? 'Age Ready' : `Min ${k.rehoming_min_days}d`}</span>
+                    </div>
                   </div>
-                  <div class="spec-item">
-                    <span class="spec-label">Vaccination &amp; Deworming</span>
-                    <span class="spec-value">${esc(k.vaccination_summary || '—')}</span>
-                  </div>
-                  <div class="spec-item">
-                    <span class="spec-label">Diet</span>
-                    <span class="spec-value">${esc(k.diet || '—')}</span>
-                  </div>
-                  <div class="spec-item">
-                    <span class="spec-label">Parents</span>
-                    <span class="spec-value">${esc(k.mother_label)} &times; ${esc(k.father_label)}</span>
-                  </div>
-                  <div class="spec-item">
-                    <span class="spec-label">Papers &amp; Release</span>
-                    <span class="spec-value">${esc(k.registration_papers || '—')} — ${k.release_ready ? 'Age Ready' : `Min ${k.rehoming_min_days}d`}</span>
-                  </div>
-                </div>
-                <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap;">
-                  <span class="muted" style="font-size:13px;">Managed by ${esc(k.owner_display_name)}${k.pickup_area_note ? ` (${esc(k.pickup_area_note)})` : ''} — Price excluded</span>
-                  <div class="tx-actions">
+                  <div class="catalog-grid-actions">
                     <button type="button" class="btn btn-primary btn-sm share-card-btn" data-id="${k.id}">Share Card</button>
                     <button type="button" class="btn btn-outline btn-sm view-kitten-btn" data-id="${k.id}">View Profile</button>
                   </div>
                 </div>
-              </div>
-            </article>
-          `;
-        }).join('')}
-      </div>
-    `;
+              </article>
+            `;
+          }).join('')}
+        </div>
+      `;
+    } else {
+      listEl.innerHTML = `
+        <div class="catalog-list">
+          ${kittens.map((k) => {
+            const statusClass = `status-${k.status.toLowerCase()}`;
+            return `
+              <article class="catalog-row">
+                <div>
+                  ${renderPhotoBox(k)}
+                </div>
+                <div>
+                  <div class="catalog-row-meta">
+                    <span class="status-label ${statusClass}">${esc(k.status)}</span>
+                    <span class="flair-tag">${esc(k.breed_name)}</span>
+                    <span class="muted tabular">${esc(k.cat_code)}</span>
+                    ${k.share_enabled ? '<span class="flair-tag positive">Shared</span>' : ''}
+                  </div>
+                  <h2>${esc(k.name)}</h2>
+                  <p class="muted">${esc(k.personality || 'Standard cattery profile available below.')}</p>
+                  <div class="spec-grid">
+                    <div class="spec-item">
+                      <span class="spec-label">Color &amp; Sex</span>
+                      <span class="spec-value">${esc(k.color || '—')} / ${esc(k.sex || '—')}</span>
+                    </div>
+                    <div class="spec-item">
+                      <span class="spec-label">Age &amp; Birth Date</span>
+                      <span class="spec-value tabular">${esc(k.age_label)} (${esc(k.birth_date)})</span>
+                    </div>
+                    <div class="spec-item">
+                      <span class="spec-label">Vaccination &amp; Deworming</span>
+                      <span class="spec-value">${esc(k.vaccination_summary || '—')}</span>
+                    </div>
+                    <div class="spec-item">
+                      <span class="spec-label">Diet</span>
+                      <span class="spec-value">${esc(k.diet || '—')}</span>
+                    </div>
+                    <div class="spec-item">
+                      <span class="spec-label">Parents</span>
+                      <span class="spec-value">${esc(k.mother_label)} &times; ${esc(k.father_label)}</span>
+                    </div>
+                    <div class="spec-item">
+                      <span class="spec-label">Papers &amp; Release</span>
+                      <span class="spec-value">${esc(k.registration_papers || '—')} — ${k.release_ready ? 'Age Ready' : `Min ${k.rehoming_min_days}d`}</span>
+                    </div>
+                  </div>
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap;">
+                    <span class="muted" style="font-size:13px;">Managed by ${esc(k.owner_display_name)}${k.pickup_area_note ? ` (${esc(k.pickup_area_note)})` : ''} — Price excluded</span>
+                    <div class="tx-actions">
+                      <button type="button" class="btn btn-primary btn-sm share-card-btn" data-id="${k.id}">Share Card</button>
+                      <button type="button" class="btn btn-outline btn-sm view-kitten-btn" data-id="${k.id}">View Profile</button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
 
     listEl.querySelectorAll('.view-kitten-btn').forEach((btn) => {
       btn.addEventListener('click', () => navigate(`/kitten/${btn.dataset.id}`));
     });
     listEl.querySelectorAll('.share-card-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const cat = kittens.find((x) => x.id === Number(btn.dataset.id));
+        const cat = cachedKittens.find((x) => x.id === Number(btn.dataset.id));
         const slot = document.getElementById('catalog-share-slot');
         if (!cat || !slot) return;
         openShareCardModal({
@@ -135,6 +175,17 @@ export async function renderPublicCatalog({ root, navigate }) {
         });
       });
     });
+  }
+
+  async function loadAndRenderList() {
+    const q = new URLSearchParams();
+    q.set('status', statusFilter);
+    if (breedFilter !== 'all') q.set('breed', breedFilter);
+    if (searchFilter.trim()) q.set('q', searchFilter.trim());
+
+    const data = await apiFetch(`/api/public/kittens?${q.toString()}`);
+    cachedKittens = data.kittens || [];
+    renderResults(cachedKittens);
   }
 
   root.innerHTML = `
@@ -160,8 +211,11 @@ export async function renderPublicCatalog({ root, navigate }) {
                 <button type="button" class="chip ${statusFilter === f.key ? 'active' : ''}" data-status="${esc(f.key)}">${esc(f.label)}</button>
               `).join('')}
             </div>
-            <div style="flex:1 1 220px; max-width:320px;">
-              <input type="search" id="catalog-search" placeholder="Search name, breed, color..." value="${esc(searchFilter)}" />
+            <div style="display:flex; align-items:center; gap:12px; flex:1 1 260px; justify-content:flex-end; flex-wrap:wrap;">
+              <div style="flex:1 1 180px; max-width:280px;">
+                <input type="search" id="catalog-search" placeholder="Search name, breed, color..." value="${esc(searchFilter)}" />
+              </div>
+              <div id="catalog-view-toggle">${renderViewToggleHtml(viewMode)}</div>
             </div>
           </div>
           <div class="chip-group" id="breed-chips">
@@ -204,6 +258,21 @@ export async function renderPublicCatalog({ root, navigate }) {
     searchFilter = e.target.value;
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => loadAndRenderList(), 180);
+  });
+
+  root.querySelectorAll('#catalog-view-toggle .view-toggle-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.viewMode;
+      if (next === viewMode) return;
+      viewMode = next;
+      saveViewMode(viewMode, 'furvice_view_catalog');
+      root.querySelectorAll('#catalog-view-toggle .view-toggle-btn').forEach((b) => {
+        const active = b.dataset.viewMode === viewMode;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      renderResults(cachedKittens);
+    });
   });
 
   await loadAndRenderList();

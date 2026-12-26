@@ -2,6 +2,9 @@
 data/
 uploads/
 
+# Google sign-in credentials
+.env
+
 # Reference PDFs (excluded per request)
 Features.pdf
 Restrictions.pdf

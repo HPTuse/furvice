@@ -1,13 +1,15 @@
 import { hashPassword, requireSuperuser } from '../auth.js';
 import { readJsonBody, sendError, sendJson } from '../http.js';
+import { copyDefaultTerms } from '../terms.js';
 import { cleanText } from '../validators.js';
 
 export function registerAdminRoutes(router) {
   router.add('GET', '/api/admin/owners', async (ctx) => {
     if (!requireSuperuser(ctx)) return;
     const rows = ctx.db.prepare(`
-      SELECT id, username, display_name, cattery_name, role, is_active, pickup_area_note, created_at
+      SELECT id, username, display_name, cattery_name, google_email, role, is_active, pickup_area_note, created_at
       FROM users
+      WHERE role != 'visitor'
       ORDER BY role DESC, id ASC
     `).all();
     sendJson(ctx.res, 200, { accounts: rows });
@@ -18,7 +20,7 @@ export function registerAdminRoutes(router) {
     const body = await readJsonBody(ctx.req);
     const username = cleanText(body.username, 64).toLowerCase();
     const displayName = cleanText(body.display_name, 100);
-    const catteryName = cleanText(body.cattery_name, 100) || 'Hannya Cattery';
+    const catteryName = cleanText(body.cattery_name, 100) || `${displayName}'s Cattery`;
     const password = typeof body.password === 'string' ? body.password : '';
     const pickupAreaNote = cleanText(body.pickup_area_note, 160);
     const contactMessenger = cleanText(body.contact_messenger, 160);
@@ -46,6 +48,7 @@ export function registerAdminRoutes(router) {
         pickup_area_note, contact_messenger, contact_phone, created_at
       ) VALUES (?, ?, ?, ?, 'owner', 1, ?, ?, ?, ?)
     `).run(username, displayName, catteryName, hashPassword(password), pickupAreaNote, contactMessenger, contactPhone, now);
+    copyDefaultTerms(ctx.db, Number(res.lastInsertRowid));
 
     const created = ctx.db.prepare(`
       SELECT id, username, display_name, cattery_name, role, is_active, pickup_area_note, created_at
@@ -79,7 +82,7 @@ export function registerAdminRoutes(router) {
 
     ctx.db.prepare(`
       UPDATE users SET is_active = ?, display_name = ?, cattery_name = ? WHERE id = ?
-    `).run(nextActive, nextDisplay, nextCattery || 'Hannya Cattery', id);
+    `).run(nextActive, nextDisplay, nextCattery || target.cattery_name, id);
 
     const updated = ctx.db.prepare(`
       SELECT id, username, display_name, cattery_name, role, is_active, pickup_area_note, created_at

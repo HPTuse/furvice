@@ -1,6 +1,7 @@
 import { requireOwner } from '../auth.js';
 import { logAudit, withTransaction } from '../db.js';
 import { readJsonBody, sendError, sendJson } from '../http.js';
+import { writeAllocations } from './finances.js';
 import {
   VALID_PAYMENT_KINDS,
   VALID_PAYMENT_METHODS,
@@ -53,16 +54,15 @@ function enrichReservation(db, resRow, minDays, refToday) {
 }
 
 function verifyPaymentInTx(db, ownerId, resRow, payment, nowIso) {
-  const cat = db.prepare('SELECT id, name, litter_id FROM cats WHERE id = ? AND owner_id = ?').get(resRow.cat_id, ownerId);
+  const cat = db.prepare('SELECT id, name FROM cats WHERE id = ? AND owner_id = ?').get(resRow.cat_id, ownerId);
   const txCategory = mapPaymentKindToCategory(payment.payment_kind);
   const desc = `${payment.payment_kind} for ${cat ? cat.name : 'Kitten'} (${resRow.buyer_name})`;
 
   const txRes = db.prepare(`
     INSERT INTO transactions (
       owner_id, tx_type, amount_php, category, payment_method, tx_date,
-      description, grouping_mode, litter_id, activity_label, cat_id,
-      is_void, void_reason, created_at, updated_at
-    ) VALUES (?, 'Income', ?, ?, ?, ?, ?, 'None', ?, '', ?, 0, '', ?, ?)
+      description, grouping_mode, created_at, updated_at
+    ) VALUES (?, 'Income', ?, ?, ?, ?, ?, 'One Cat', ?, ?)
   `).run(
     ownerId,
     payment.amount_php,
@@ -70,13 +70,12 @@ function verifyPaymentInTx(db, ownerId, resRow, payment, nowIso) {
     payment.payment_method,
     payment.paid_date,
     desc,
-    cat ? cat.litter_id : null,
-    resRow.cat_id,
     nowIso,
     nowIso
   );
 
   const txId = Number(txRes.lastInsertRowid);
+  writeAllocations(db, txId, payment.amount_php, [resRow.cat_id]);
   db.prepare(`
     UPDATE reservation_payments
     SET verified = 1, verified_at = ?, linked_transaction_id = ?
@@ -100,11 +99,10 @@ export function registerReservationRoutes(router) {
     const rows = ctx.db.prepare(`
       SELECT
         r.*,
-        c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
-        c.litter_id, b.name AS breed_name
+        c.name AS cat_name, c.birth_date AS cat_birth_date, c.status AS cat_status,
+        c.breed_name
       FROM reservations r
       JOIN cats c ON c.id = r.cat_id
-      JOIN breeds b ON b.id = c.breed_id
       WHERE r.owner_id = ?
       ORDER BY CASE r.status WHEN 'Confirmed' THEN 0 WHEN 'Completed' THEN 1 ELSE 2 END, r.id DESC
     `).all(ctx.user.id);
@@ -242,11 +240,10 @@ export function registerReservationRoutes(router) {
     });
 
     const row = ctx.db.prepare(`
-      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
-             c.litter_id, b.name AS breed_name
+      SELECT r.*, c.name AS cat_name, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.breed_name
       FROM reservations r
       JOIN cats c ON c.id = r.cat_id
-      JOIN breeds b ON b.id = c.breed_id
       WHERE r.id = ?
     `).get(createdId);
 
@@ -305,11 +302,10 @@ export function registerReservationRoutes(router) {
     });
 
     const updated = ctx.db.prepare(`
-      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
-             c.litter_id, b.name AS breed_name
+      SELECT r.*, c.name AS cat_name, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.breed_name
       FROM reservations r
       JOIN cats c ON c.id = r.cat_id
-      JOIN breeds b ON b.id = c.breed_id
       WHERE r.id = ?
     `).get(id);
 
@@ -380,11 +376,10 @@ export function registerReservationRoutes(router) {
     });
 
     const updated = ctx.db.prepare(`
-      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
-             c.litter_id, b.name AS breed_name
+      SELECT r.*, c.name AS cat_name, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.breed_name
       FROM reservations r
       JOIN cats c ON c.id = r.cat_id
-      JOIN breeds b ON b.id = c.breed_id
       WHERE r.id = ?
     `).get(id);
 
@@ -420,11 +415,10 @@ export function registerReservationRoutes(router) {
     });
 
     const updated = ctx.db.prepare(`
-      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
-             c.litter_id, b.name AS breed_name
+      SELECT r.*, c.name AS cat_name, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.breed_name
       FROM reservations r
       JOIN cats c ON c.id = r.cat_id
-      JOIN breeds b ON b.id = c.breed_id
       WHERE r.id = ?
     `).get(id);
 
@@ -494,11 +488,10 @@ export function registerReservationRoutes(router) {
     });
 
     const updated = ctx.db.prepare(`
-      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
-             c.litter_id, b.name AS breed_name
+      SELECT r.*, c.name AS cat_name, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.breed_name
       FROM reservations r
       JOIN cats c ON c.id = r.cat_id
-      JOIN breeds b ON b.id = c.breed_id
       WHERE r.id = ?
     `).get(id);
 
@@ -556,11 +549,10 @@ export function registerReservationRoutes(router) {
     });
 
     const updated = ctx.db.prepare(`
-      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
-             c.litter_id, b.name AS breed_name
+      SELECT r.*, c.name AS cat_name, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.breed_name
       FROM reservations r
       JOIN cats c ON c.id = r.cat_id
-      JOIN breeds b ON b.id = c.breed_id
       WHERE r.id = ?
     `).get(id);
 
@@ -595,28 +587,26 @@ export function registerReservationRoutes(router) {
       `).get(id);
       const totalVerified = roundMoney(verifiedRow.total_verified);
 
-      const cat = ctx.db.prepare('SELECT id, name, litter_id FROM cats WHERE id = ?').get(resRow.cat_id);
+      const cat = ctx.db.prepare('SELECT id, name FROM cats WHERE id = ?').get(resRow.cat_id);
       let refundTxId = null;
 
       if (totalVerified > 0) {
         const txRes = ctx.db.prepare(`
           INSERT INTO transactions (
             owner_id, tx_type, amount_php, category, payment_method, tx_date,
-            description, grouping_mode, litter_id, activity_label, cat_id,
-            is_void, void_reason, created_at, updated_at
-          ) VALUES (?, 'Expense', ?, 'Refund', ?, ?, ?, 'None', ?, '', ?, 0, '', ?, ?)
+            description, grouping_mode, created_at, updated_at
+          ) VALUES (?, 'Expense', ?, 'Refund', ?, ?, ?, 'One Cat', ?, ?)
         `).run(
           ctx.user.id,
           totalVerified,
           refundMethod,
           today,
           `Reservation refund for ${cat ? cat.name : 'Kitten'} (${resRow.buyer_name})`,
-          cat ? cat.litter_id : null,
-          resRow.cat_id,
           now,
           now
         );
         refundTxId = Number(txRes.lastInsertRowid);
+        writeAllocations(ctx.db, refundTxId, totalVerified, [resRow.cat_id]);
       }
 
       ctx.db.prepare(`
@@ -643,11 +633,10 @@ export function registerReservationRoutes(router) {
     });
 
     const updated = ctx.db.prepare(`
-      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
-             c.litter_id, b.name AS breed_name
+      SELECT r.*, c.name AS cat_name, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.breed_name
       FROM reservations r
       JOIN cats c ON c.id = r.cat_id
-      JOIN breeds b ON b.id = c.breed_id
       WHERE r.id = ?
     `).get(id);
 
@@ -774,11 +763,10 @@ export function registerReservationRoutes(router) {
     });
 
     const updated = ctx.db.prepare(`
-      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
-             c.litter_id, b.name AS breed_name
+      SELECT r.*, c.name AS cat_name, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.breed_name
       FROM reservations r
       JOIN cats c ON c.id = r.cat_id
-      JOIN breeds b ON b.id = c.breed_id
       WHERE r.id = ?
     `).get(id);
 
@@ -823,11 +811,10 @@ export function registerReservationRoutes(router) {
     });
 
     const updated = ctx.db.prepare(`
-      SELECT r.*, c.name AS cat_name, c.cat_code, c.birth_date AS cat_birth_date, c.status AS cat_status,
-             c.litter_id, b.name AS breed_name
+      SELECT r.*, c.name AS cat_name, c.birth_date AS cat_birth_date, c.status AS cat_status,
+             c.breed_name
       FROM reservations r
       JOIN cats c ON c.id = r.cat_id
-      JOIN breeds b ON b.id = c.breed_id
       WHERE r.id = ?
     `).get(id);
 

@@ -2,11 +2,11 @@
   "name": "furvice",
   "version": "1.0.0",
   "private": true,
-  "description": "Furvice — Multi-owner cattery catalog, records, reservations, and cash-flow platform for Hannya Cattery.",
+  "description": "Catalog, records, reservations and finances for catteries, with collectible cat cards for visitors.",
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test tests/restrictions.test.js"
+    "test": "node --test \"tests/*.test.js\""
   },
   "engines": {
     "node": ">=22.0.0"

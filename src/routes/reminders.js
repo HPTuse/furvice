@@ -11,7 +11,7 @@ export function registerReminderRoutes(router) {
     // 1. Health Schedules (latest due date per cat + log_type + title)
     const healthRows = ctx.db.prepare(`
       SELECT h.id, h.cat_id, h.log_type, h.title, h.administered_date, h.next_due_date,
-             c.name AS cat_name, c.cat_code, c.status AS cat_status
+             c.name AS cat_name, c.status AS cat_status
       FROM health_logs h
       JOIN cats c ON c.id = h.cat_id
       WHERE h.owner_id = ? AND h.next_due_date IS NOT NULL
@@ -29,7 +29,7 @@ export function registerReminderRoutes(router) {
     // 2. Weekly Unpaid Reservations (first reminder at 7 days from reserved_at, then weekly)
     const resRows = ctx.db.prepare(`
       SELECT r.id, r.cat_id, r.buyer_name, r.buyer_contact, r.agreed_price_php,
-             r.reserved_at, r.release_date, c.name AS cat_name, c.cat_code
+             r.reserved_at, r.release_date, c.name AS cat_name
       FROM reservations r
       JOIN cats c ON c.id = r.cat_id
       WHERE r.owner_id = ? AND r.status = 'Confirmed'
@@ -50,7 +50,6 @@ export function registerReminderRoutes(router) {
           reservation_id: r.id,
           cat_id: r.cat_id,
           cat_name: r.cat_name,
-          cat_code: r.cat_code,
           buyer_name: r.buyer_name,
           buyer_contact: r.buyer_contact,
           reserved_at: r.reserved_at,
@@ -88,7 +87,7 @@ export function registerReminderRoutes(router) {
           days_since: daysSince,
           interval_days: ctx.user.food_refill_days,
           urgency: daysSince > ctx.user.food_refill_days ? 'Overdue' : 'Due Soon',
-          message: `Last food refill logged ${daysSince} days ago (${lastFood.last_date}).`
+          message: `Last food refill logged ${daysSince} days ago.`
         });
       }
     }
@@ -117,7 +116,7 @@ export function registerReminderRoutes(router) {
           days_since: daysSince,
           interval_days: ctx.user.litter_refill_days,
           urgency: daysSince > ctx.user.litter_refill_days ? 'Overdue' : 'Due Soon',
-          message: `Last potty litter refill logged ${daysSince} days ago (${lastLitter.last_date}).`
+          message: `Last potty litter refill logged ${daysSince} days ago.`
         });
       }
     }
@@ -126,7 +125,7 @@ export function registerReminderRoutes(router) {
     const releaseRows = ctx.db.prepare(`
       SELECT r.id AS reservation_id, r.cat_id, r.buyer_name, r.buyer_contact,
              r.release_date, r.release_time, r.meetup_location,
-             c.name AS cat_name, c.cat_code
+             c.name AS cat_name
       FROM reservations r
       JOIN cats c ON c.id = r.cat_id
       WHERE r.owner_id = ? AND r.status = 'Confirmed' AND r.release_date IS NOT NULL

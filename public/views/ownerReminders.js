@@ -1,7 +1,12 @@
-import { apiFetch, esc, formatPhp } from '../api.js';
+import { apiFetch, esc, formatDate, formatPhp } from '../api.js';
+import { GOOGLE_MESSAGES } from './login.js';
 
 export async function renderOwnerReminders({ root, refreshAuth }) {
+  const params = new URLSearchParams(window.location.search);
   let feedback = null;
+  if (params.get('linked') === 'google') feedback = { ok: true, msg: 'Google account linked. You can now sign in with it.' };
+  else if (GOOGLE_MESSAGES[params.get('error')]) feedback = { ok: false, msg: GOOGLE_MESSAGES[params.get('error')] };
+  if (params.size > 0) window.history.replaceState({}, '', window.location.pathname);
 
   async function loadAndRender() {
     const [rem, settingsRes, termsRes] = await Promise.all([
@@ -18,9 +23,9 @@ export async function renderOwnerReminders({ root, refreshAuth }) {
         ${feedback ? `<div class="notice ${feedback.ok ? 'notice-success' : 'notice-error'}">${esc(feedback.msg)}</div>` : ''}
 
         <div style="padding-bottom:24px; border-bottom:1px solid var(--border-hairline);">
-          <h1 style="font-size:32px;">Automated Reminders &amp; Cattery Settings</h1>
+          <h1 style="font-size:32px;">Reminders &amp; Settings</h1>
           <p class="muted" style="margin:4px 0 0 0;">
-            Live alerts computed from health logs, unpaid reservations (weekly from Day 7), potty litter &amp; food refill intervals, and upcoming handover dates.
+            Vaccinations coming up, unpaid reservations, supplies to refill and handovers this week.
           </p>
         </div>
 
@@ -34,9 +39,9 @@ export async function renderOwnerReminders({ root, refreshAuth }) {
                   <tbody>
                     ${(rem.health || []).map((h) => `
                       <tr>
-                        <td><strong>${esc(h.cat_name)}</strong> (${esc(h.cat_code)})</td>
+                        <td><strong>${esc(h.cat_name)}</strong></td>
                         <td>${esc(h.log_type)}: ${esc(h.title)}</td>
-                        <td class="tabular">${esc(h.next_due_date)}</td>
+                        <td class="tabular">${esc(formatDate(h.next_due_date))}</td>
                         <td class="${h.urgency === 'Overdue' ? 'negative' : ''}"><strong>${esc(h.urgency)}</strong></td>
                       </tr>
                     `).join('') || '<tr><td colspan="4" class="muted">No vaccinations or dewormings due within 7 days.</td></tr>'}
@@ -54,7 +59,7 @@ export async function renderOwnerReminders({ root, refreshAuth }) {
                     ${(rem.unpaid_reservations || []).map((u) => `
                       <tr>
                         <td><strong>${esc(u.cat_name)}</strong> &rarr; ${esc(u.buyer_name)}</td>
-                        <td class="tabular">${esc(u.reserved_at)}</td>
+                        <td class="tabular">${esc(formatDate(u.reserved_at))}</td>
                         <td class="negative">Week ${u.week_number} (${u.days_elapsed}d)</td>
                         <td class="num-col negative"><strong>${esc(formatPhp(u.remaining_balance_php))}</strong></td>
                       </tr>
@@ -76,7 +81,7 @@ export async function renderOwnerReminders({ root, refreshAuth }) {
                       <tr>
                         <td><strong>${esc(sr.supply)}</strong></td>
                         <td class="tabular">${sr.interval_days}d</td>
-                        <td class="${sr.urgency === 'Overdue' ? 'negative' : ''}">${esc(sr.message)}</td>
+                        <td class="${sr.urgency === 'Overdue' ? 'negative' : ''}">${esc(sr.message)}${sr.last_purchase_date ? ` (${esc(formatDate(sr.last_purchase_date))})` : ''}</td>
                       </tr>
                     `).join('') || '<tr><td colspan="3" class="muted">Food and potty litter refills are within schedule.</td></tr>'}
                   </tbody>
@@ -93,7 +98,7 @@ export async function renderOwnerReminders({ root, refreshAuth }) {
                     ${(rem.upcoming_releases || []).map((rel) => `
                       <tr>
                         <td><strong>${esc(rel.cat_name)}</strong> &rarr; ${esc(rel.buyer_name)}</td>
-                        <td class="tabular ${rel.urgency === 'Overdue' ? 'negative' : ''}">${esc(rel.release_date)} ${esc(rel.release_time)}</td>
+                        <td class="tabular ${rel.urgency === 'Overdue' ? 'negative' : ''}">${esc(formatDate(rel.release_date))} ${esc(rel.release_time)}</td>
                         <td>${esc(rel.meetup_location || '—')}</td>
                       </tr>
                     `).join('') || '<tr><td colspan="3" class="muted">No handovers scheduled within the next 7 days.</td></tr>'}
@@ -107,8 +112,12 @@ export async function renderOwnerReminders({ root, refreshAuth }) {
         <section style="padding:32px 0;">
           <div class="split-50-50">
             <form id="owner-settings-form" class="form-panel">
-              <h2 style="font-size:22px; margin-bottom:14px;">Your Co-Owner Settings</h2>
+              <h2 style="font-size:22px; margin-bottom:14px;">Your Cattery</h2>
               <div class="form-grid">
+                <div class="field">
+                  <label for="set-cattery">Cattery Name</label>
+                  <input type="text" id="set-cattery" required maxlength="100" value="${esc(s.cattery_name)}" />
+                </div>
                 <div class="field">
                   <label>Display Name</label>
                   <input type="text" id="set-display" required value="${esc(s.display_name)}" />
@@ -143,11 +152,17 @@ export async function renderOwnerReminders({ root, refreshAuth }) {
                   </label>
                 </div>
               </div>
-              <button type="submit" class="btn btn-primary btn-sm" style="margin-top:14px;">Save Owner Settings</button>
+              <button type="submit" class="btn btn-primary btn-sm" style="margin-top:14px;">Save Settings</button>
+              <div class="google-link">
+                <h3>Google Sign-In</h3>
+                ${s.google_email
+                  ? `<p class="muted">Linked to ${esc(s.google_email)}. You can sign in with that account.</p>`
+                  : '<p class="muted">Link your Google account to sign in without a password.</p><a class="btn btn-outline btn-sm" href="/api/auth/google/start?intent=link">Link Google Account</a>'}
+              </div>
             </form>
 
             <form id="terms-form" class="form-panel">
-              <h2 style="font-size:22px; margin-bottom:14px;">Shared Meetup &amp; Delivery Terms</h2>
+              <h2 style="font-size:22px; margin-bottom:14px;">Meetup &amp; Delivery Terms</h2>
               <div class="form-grid">
                 <div class="field full">
                   <label>Meetup Hours</label>
@@ -174,7 +189,7 @@ export async function renderOwnerReminders({ root, refreshAuth }) {
                   <textarea id="trm-check" required>${esc(t.handover_checklist)}</textarea>
                 </div>
               </div>
-              <button type="submit" class="btn btn-outline btn-sm" style="margin-top:14px;">Update Public Terms</button>
+              <button type="submit" class="btn btn-outline btn-sm" style="margin-top:14px;">Save Terms</button>
             </form>
           </div>
         </section>
@@ -187,6 +202,7 @@ export async function renderOwnerReminders({ root, refreshAuth }) {
         await apiFetch('/api/owner/settings', {
           method: 'PATCH',
           body: {
+            cattery_name: document.getElementById('set-cattery').value.trim(),
             display_name: document.getElementById('set-display').value.trim(),
             pickup_area_note: document.getElementById('set-area').value.trim(),
             contact_messenger: document.getElementById('set-msg').value.trim(),
@@ -198,7 +214,7 @@ export async function renderOwnerReminders({ root, refreshAuth }) {
           }
         });
         await refreshAuth();
-        feedback = { ok: true, msg: 'Owner settings updated.' };
+        feedback = { ok: true, msg: 'Settings saved.' };
       } catch (err) {
         feedback = { ok: false, msg: err.message };
       }
@@ -219,7 +235,7 @@ export async function renderOwnerReminders({ root, refreshAuth }) {
             handover_checklist: document.getElementById('trm-check').value.trim()
           }
         });
-        feedback = { ok: true, msg: 'Public meetup & delivery terms updated.' };
+        feedback = { ok: true, msg: 'Meetup and delivery terms updated.' };
       } catch (err) {
         feedback = { ok: false, msg: err.message };
       }

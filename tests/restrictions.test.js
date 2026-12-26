@@ -1,57 +1,20 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
-import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { createAppServer } from '../server.js';
 import { addDaysIso, splitAmountEvenly, todayIso } from '../src/validators.js';
+import { startApp } from './helpers.js';
 
-let server;
+let app;
+let api;
+let login;
 let baseUrl;
-let tempUploadsDir;
-
-async function api(method, urlPath, { body, cookie } = {}) {
-  const headers = {};
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (cookie) headers.Cookie = cookie;
-
-  const res = await fetch(`${baseUrl}${urlPath}`, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined
-  });
-
-  const text = await res.text();
-  let json = null;
-  try {
-    json = text ? JSON.parse(text) : null;
-  } catch {
-    json = text;
-  }
-  return { status: res.status, headers: res.headers, data: json };
-}
-
-async function login(username, password) {
-  const res = await api('POST', '/api/auth/login', { body: { username, password } });
-  assert.equal(res.status, 200, `Expected login 200 for ${username}`);
-  const setCookie = res.headers.get('set-cookie');
-  assert.ok(setCookie && setCookie.includes('HttpOnly'), 'Session cookie must be HttpOnly');
-  return setCookie.split(';')[0];
-}
 
 before(async () => {
-  tempUploadsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'furvice-test-uploads-'));
-  server = createAppServer({ dbPath: ':memory:', uploadsDir: tempUploadsDir });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const addr = server.address();
-  baseUrl = `http://127.0.0.1:${addr.port}`;
+  app = await startApp();
+  ({ api, login, baseUrl } = app);
 });
 
-after(async () => {
-  await server.closeAll();
-  fs.rmSync(tempUploadsDir, { recursive: true, force: true });
-});
+after(() => app.close());
 
 test('1. Auth, session persistence, role lock, co-owner & superuser isolation', async () => {
   // Unauthenticated access blocked
@@ -83,7 +46,8 @@ test('1. Auth, session persistence, role lock, co-owner & superuser isolation', 
   for (const route of [
     '/api/owner/finances/summary',
     '/api/owner/finances/transactions',
-    '/api/owner/finances/profitability',
+    '/api/owner/finances/breakdown?month=2026-05',
+    '/api/owner/groups',
     '/api/owner/cats',
     '/api/owner/reservations',
     '/api/owner/reminders'
@@ -97,7 +61,7 @@ test('1. Auth, session persistence, role lock, co-owner & superuser isolation', 
   assert.equal(listOwners.status, 200);
   assert.ok(listOwners.data.accounts.some((a) => a.username === 'hannah'));
 
-  // Cross-owner isolation: Claire cannot read/edit Hannah's cats or pass Hannah's breed_id/litter_id
+  // Cross-owner isolation: Claire cannot read/edit Hannah's cats or groups
   const hannahCats = await api('GET', '/api/owner/cats', { cookie: hannahCookie });
   const pudding = hannahCats.data.cats.find((c) => c.name === 'Pudding');
   assert.ok(pudding);
@@ -108,16 +72,23 @@ test('1. Auth, session persistence, role lock, co-owner & superuser isolation', 
   });
   assert.equal(claireEditPudding.status, 404);
 
-  const claireCreateUsingHannahBreed = await api('POST', '/api/owner/cats', {
+  const hannahGroups = await api('GET', '/api/owner/groups', { cookie: hannahCookie });
+  const claireCreateInHannahGroup = await api('POST', '/api/owner/cats', {
     cookie: claireCookie,
     body: {
       name: 'Intruder',
-      breed_id: pudding.breed_id,
+      breed_name: 'Munchkin',
+      group_ids: [hannahGroups.data.groups[0].id],
       birth_date: addDaysIso(todayIso(), -60),
       vaccination_summary: 'None'
     }
   });
-  assert.equal(claireCreateUsingHannahBreed.status, 404);
+  assert.equal(claireCreateInHannahGroup.status, 404);
+  const clairePatchGroup = await api('PATCH', `/api/owner/groups/${hannahGroups.data.groups[0].id}`, {
+    cookie: claireCookie,
+    body: { group_name: 'Tampered' }
+  });
+  assert.equal(clairePatchGroup.status, 404);
 });
 
 test('2. Owner-only catalog, shared collectible cat card links, and price-excluded cat export', async () => {
@@ -216,26 +187,26 @@ test('3. Cat, breed, health log, and file upload restrictions', async () => {
   const hannahCookie = await login('hannah', 'hannya2026');
   const today = todayIso();
 
-  // Case-insensitive duplicate breed rejected
-  const dupBreed = await api('POST', '/api/owner/breeds', {
+  // A typed breed reuses the spelling the owner already has, and a new one shows up in the filter
+  const typedBreed = await api('POST', '/api/owner/cats', {
     cookie: hannahCookie,
-    body: { name: 'mUnChKiN' }
+    body: { name: 'Spelling', breed_name: 'mUnChKiN', birth_date: addDaysIso(today, -40), vaccination_summary: 'Pending' }
   });
-  assert.equal(dupBreed.status, 409);
-
-  // Add new custom breed (dynamic flair)
-  const newBreed = await api('POST', '/api/owner/breeds', {
-    cookie: hannahCookie,
-    body: { name: 'Maine Coon' }
-  });
-  assert.equal(newBreed.status, 201);
+  assert.equal(typedBreed.status, 201);
+  assert.equal(typedBreed.data.cat.breed_name, 'Munchkin');
+  await api('PATCH', `/api/owner/cats/${typedBreed.data.cat.id}`, { cookie: hannahCookie, body: { breed_name: 'Maine Coon', status: 'Rehomed' } });
+  const breeds = await api('GET', '/api/public/breeds', { cookie: hannahCookie });
+  assert.ok(breeds.data.breeds.includes('Maine Coon'));
+  assert.equal((await api('DELETE', `/api/owner/cats/${typedBreed.data.cat.id}`, { cookie: hannahCookie })).status, 200);
+  const breedsAfter = await api('GET', '/api/public/breeds', { cookie: hannahCookie });
+  assert.equal(breedsAfter.data.breeds.includes('Maine Coon'), false);
 
   // Invalid calendar date (2026-02-30) and future birth date rejected
   const badDate = await api('POST', '/api/owner/cats', {
     cookie: hannahCookie,
     body: {
       name: 'GhostCat',
-      breed_id: newBreed.data.breed.id,
+      breed_name: 'Maine Coon',
       birth_date: '2026-02-30',
       vaccination_summary: 'Pending'
     }
@@ -246,7 +217,7 @@ test('3. Cat, breed, health log, and file upload restrictions', async () => {
     cookie: hannahCookie,
     body: {
       name: 'FutureCat',
-      breed_id: newBreed.data.breed.id,
+      breed_name: 'Maine Coon',
       birth_date: addDaysIso(today, 2),
       vaccination_summary: 'Pending'
     }
@@ -498,7 +469,7 @@ test('5. Finances: centavo splitting, negative balance/profit, duplicate guard, 
   const claireCookie = await login('claire', 'hannya2026');
   const today = todayIso();
 
-  // Claire currently has balance -3200 (negative profit allowed). Add a 400 Activity expense across her 2 kittens
+  // Claire currently has balance -3200 (negative profit allowed). Add a 400 expense across all of her cats
   const claireCats = await api('GET', '/api/owner/cats', { cookie: claireCookie });
   const catIds = claireCats.data.cats.map((c) => c.id);
   assert.equal(catIds.length, 2);
@@ -519,9 +490,7 @@ test('5. Finances: centavo splitting, negative balance/profit, duplicate guard, 
       payment_method: 'GCash',
       tx_date: today,
       description: 'Shared litter test',
-      grouping_mode: 'Activity',
-      activity_label: 'Potty Litter',
-      cat_ids: catIds
+      grouping_mode: 'All Cats'
     }
   });
   assert.equal(actTx.status, 201);
@@ -537,9 +506,7 @@ test('5. Finances: centavo splitting, negative balance/profit, duplicate guard, 
       payment_method: 'GCash',
       tx_date: today,
       description: 'Shared litter test',
-      grouping_mode: 'Activity',
-      activity_label: 'Potty Litter',
-      cat_ids: catIds
+      grouping_mode: 'All Cats'
     }
   });
   assert.equal(dupTx.status, 409);
@@ -556,14 +523,19 @@ test('5. Finances: centavo splitting, negative balance/profit, duplicate guard, 
   assert.equal(auditRes.status, 200);
   const updateLog = auditRes.data.audit_logs.find((l) => l.entity_id === txId && l.action === 'UPDATE');
   assert.ok(updateLog);
-  assert.equal(JSON.parse(updateLog.before_json).amount_php, 400);
-  assert.equal(JSON.parse(updateLog.after_json).amount_php, 500);
+  assert.equal(updateLog.before.amount_php, 400);
+  assert.equal(updateLog.after.amount_php, 500);
 
-  // Per-litter profitability reflects Claire's 3200 + 500 = 3700 negative net profit accurately
-  const prof = await api('GET', '/api/owner/finances/profitability', { cookie: claireCookie });
-  assert.equal(prof.status, 200);
-  assert.equal(prof.data.litters[0].total_costs_php, 3700);
-  assert.equal(prof.data.litters[0].net_profit_php, -3700);
+  // The edit kept the same cats and split the new amount between them. Both views add up to the same total.
+  assert.deepEqual(editTx.data.transaction.allocations.map((a) => a.allocated_amount_php), [250, 250]);
+  const summary = await api('GET', '/api/owner/finances/summary', { cookie: claireCookie });
+  assert.equal(summary.data.current_balance_php, -3700);
+  const structure = summary.data.expense_structure;
+  assert.equal(structure.total_php, 3700);
+  for (const view of ['by_category', 'by_cat']) {
+    assert.equal(structure[view].reduce((sum, row) => sum + row.total_php, 0), 3700, view);
+  }
+  assert.equal(summary.data.month_over_month.length, 6);
 
   // Hannah's live reminders include health due/overdue, weekly unpaid (>7 days), food refill (>14 days), and upcoming release
   const hannahCookie = await login('hannah', 'hannya2026');
@@ -575,7 +547,7 @@ test('5. Finances: centavo splitting, negative balance/profit, duplicate guard, 
   assert.ok(rem.data.upcoming_releases.some((r) => r.cat_name === 'Matcha'));
 });
 
-test('6. Undo & Edit recovery: reservation edit, undo handover, undo void, health edit/delete, litter & cat delete', async () => {
+test('6. Undo & Edit recovery: reservation edit, undo handover, undo void, health edit/delete, group & cat delete', async () => {
   const hannahCookie = await login('hannah', 'hannya2026');
   const today = todayIso();
 
@@ -651,7 +623,7 @@ test('6. Undo & Edit recovery: reservation edit, undo handover, undo void, healt
   const afterRestoreSummary = await api('GET', '/api/owner/finances/summary', { cookie: hannahCookie });
   assert.equal(afterRestoreSummary.data.current_balance_php, beforeVoidSummary.data.current_balance_php);
 
-  // 3. Health log edit & delete, plus cat/litter delete guards
+  // 3. Health log edit & delete, plus cat delete guards
   const catsRes = await api('GET', '/api/owner/cats', { cookie: hannahCookie });
   const pudding = catsRes.data.cats.find((c) => c.name === 'Pudding');
   const hlCreate = await api('POST', `/api/owner/cats/${pudding.id}/health`, {
@@ -671,38 +643,32 @@ test('6. Undo & Edit recovery: reservation edit, undo handover, undo void, healt
   const hlDel = await api('DELETE', `/api/owner/cats/${pudding.id}/health/${hlId}`, { cookie: hannahCookie });
   assert.equal(hlDel.status, 200);
 
-  // Non-empty litter cannot be deleted (409), empty litter & clean cat can be deleted (200)
-  const littersRes = await api('GET', '/api/owner/litters', { cookie: hannahCookie });
-  const nonEmptyLitter = littersRes.data.litters.find((l) => l.cats.length > 0);
-  const delNonEmpty = await api('DELETE', `/api/owner/litters/${nonEmptyLitter.id}`, { cookie: hannahCookie });
-  assert.equal(delNonEmpty.status, 409);
-
-  const tempLitter = await api('POST', '/api/owner/litters', {
-    cookie: hannahCookie,
-    body: { litter_name: 'Temp Mistake Litter', litter_date: today, parent_breeds: 'Munchkin' }
-  });
-  assert.equal(tempLitter.status, 201);
+  const tempGroup = await api('POST', '/api/owner/groups', { cookie: hannahCookie, body: { group_name: 'Temp Group' } });
+  assert.equal(tempGroup.status, 201);
+  const groupId = tempGroup.data.group.id;
 
   const tempCat = await api('POST', '/api/owner/cats', {
     cookie: hannahCookie,
     body: {
       name: 'TempMistakeCat',
-      breed_id: pudding.breed_id,
-      litter_id: tempLitter.data.litter.id,
+      breed_name: pudding.breed_name,
+      group_ids: [groupId],
       birth_date: addDaysIso(today, -30),
       vaccination_summary: 'Pending'
     }
   });
   assert.equal(tempCat.status, 201);
+  assert.deepEqual(tempCat.data.cat.group_ids, [groupId]);
 
   // Sesame has reservation history -> delete blocked (409)
   const sesame = catsRes.data.cats.find((c) => c.name === 'Sesame');
   const delSesame = await api('DELETE', `/api/owner/cats/${sesame.id}`, { cookie: hannahCookie });
   assert.equal(delSesame.status, 409);
 
-  // Delete clean temp cat, then empty temp litter
+  // Deleting a group that still has cats keeps the cats
+  assert.equal((await api('DELETE', `/api/owner/groups/${groupId}`, { cookie: hannahCookie })).status, 200);
+  const stillThere = await api('GET', '/api/owner/cats', { cookie: hannahCookie });
+  assert.deepEqual(stillThere.data.cats.find((c) => c.id === tempCat.data.cat.id).group_ids, []);
   const delTempCat = await api('DELETE', `/api/owner/cats/${tempCat.data.cat.id}`, { cookie: hannahCookie });
   assert.equal(delTempCat.status, 200);
-  const delTempLitter = await api('DELETE', `/api/owner/litters/${tempLitter.data.litter.id}`, { cookie: hannahCookie });
-  assert.equal(delTempLitter.status, 200);
 });

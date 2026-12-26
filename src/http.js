@@ -29,6 +29,13 @@ export function sendError(res, status, message, details = undefined) {
   sendJson(res, status, body);
 }
 
+export function sendRedirect(res, location, cookies = []) {
+  const headers = { Location: location, 'Cache-Control': 'no-store' };
+  if (cookies.length > 0) headers['Set-Cookie'] = cookies;
+  res.writeHead(302, headers);
+  res.end();
+}
+
 export function readJsonBody(req, maxBytes = 8 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];

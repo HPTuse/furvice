@@ -10,7 +10,8 @@ const MIME_TYPES = {
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
   '.webp': 'image/webp',
-  '.svg': 'image/svg+xml'
+  '.svg': 'image/svg+xml',
+  '.mp3': 'audio/mpeg'
 };
 
 export function sendJson(res, status, payload, extraHeaders = {}) {
@@ -27,13 +28,6 @@ export function sendError(res, status, message, details = undefined) {
   const body = { error: message };
   if (details !== undefined) body.details = details;
   sendJson(res, status, body);
-}
-
-export function sendRedirect(res, location, cookies = []) {
-  const headers = { Location: location, 'Cache-Control': 'no-store' };
-  if (cookies.length > 0) headers['Set-Cookie'] = cookies;
-  res.writeHead(302, headers);
-  res.end();
 }
 
 export function readJsonBody(req, maxBytes = 8 * 1024 * 1024) {

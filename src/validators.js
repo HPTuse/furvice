@@ -24,38 +24,11 @@ export const VALID_ALL_CATEGORIES = [
   ...VALID_EXPENSE_CATEGORIES
 ];
 
-export const VALID_PAYMENT_METHODS = ['GCash', 'Bank Transfer', 'Cash'];
-export const VALID_CAT_STATUSES = ['Available', 'Reserved', 'Rehomed', 'Adult'];
+export const VALID_PAYMENT_METHODS = ['GCash', 'Bank Transfer', 'Cash', 'Unassigned'];
+export const VALID_CAT_STATUSES = ['Available', 'Reserved', 'Rehomed', 'Adult', 'Passed Away'];
 export const VALID_HEALTH_LOG_TYPES = ['Vaccination', 'Deworming', 'Vet Checkup'];
 export const VALID_PAYMENT_KINDS = ['Reservation Fee', 'Installment', 'Full Balance'];
-export const VALID_GROUPING_MODES = ['Unassigned', 'One Cat', 'Group of Cats', 'All Cats'];
-
-// Profile fields an owner can tick as "Unknown", and the column each one controls
-export const UNKNOWN_FIELD_COLUMNS = {
-  breed: 'breed_name',
-  price: 'price_php',
-  color: 'color',
-  mother: 'mother_label',
-  father: 'father_label',
-  vaccination: 'vaccination_summary',
-  deworming: 'deworming_summary',
-  diet: 'diet',
-  pedigree: 'pedigree_info',
-  papers: 'registration_papers'
-};
-
-export function parseUnknownFields(raw) {
-  let list = raw;
-  if (typeof raw === 'string') {
-    try {
-      list = JSON.parse(raw);
-    } catch {
-      list = [];
-    }
-  }
-  if (!Array.isArray(list)) return [];
-  return Object.keys(UNKNOWN_FIELD_COLUMNS).filter((key) => list.includes(key));
-}
+export const VALID_GROUPING_MODES = ['None', 'Litter', 'Activity'];
 
 export function todayIso(now = new Date()) {
   const y = now.getFullYear();
@@ -82,10 +55,6 @@ export function isValidIsoDate(str) {
     dt.getUTCMonth() === m - 1 &&
     dt.getUTCDate() === d
   );
-}
-
-export function isValidTime(str) {
-  return typeof str === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(str);
 }
 
 export function daysBetween(d1, d2) {
@@ -182,14 +151,6 @@ export function isAllowedExtension(filename, detectedType) {
   const ext = extMatch[1];
   if (detectedType === 'jpg') return ext === 'jpg' || ext === 'jpeg';
   return ext === detectedType;
-}
-
-// Accepts raw base64 or a data: URL and returns the decoded bytes
-export function decodeBase64Image(raw) {
-  let b64 = typeof raw === 'string' ? raw.trim() : '';
-  const commaIdx = b64.indexOf(',');
-  if (b64.startsWith('data:') && commaIdx !== -1) b64 = b64.slice(commaIdx + 1);
-  return Buffer.from(b64, 'base64');
 }
 
 export function cleanText(val, maxLen = 500) {

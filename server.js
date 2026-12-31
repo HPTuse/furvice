@@ -3,20 +3,22 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getSessionUser } from './src/auth.js';
 import { createDb } from './src/db.js';
-import { googleConfigFromEnv } from './src/google.js';
+import { prepareDemoCats } from './src/demoCats.js';
 import { sendError, sendStaticFile } from './src/http.js';
+import { registerAccountRoutes } from './src/routes/accounts.js';
 import { registerAdminRoutes } from './src/routes/admin.js';
 import { registerAuthRoutes } from './src/routes/auth.js';
+import { registerBreedRoutes } from './src/routes/breeds.js';
 import { registerCatRoutes } from './src/routes/cats.js';
 import { registerFinanceRoutes } from './src/routes/finances.js';
-import { registerGroupRoutes } from './src/routes/groups.js';
-import { registerMoneyRoutes } from './src/routes/money.js';
+import { registerLitterRoutes } from './src/routes/litters.js';
+import { registerPlanningRoutes } from './src/routes/planning.js';
+import { registerPregnancyRoutes } from './src/routes/pregnancies.js';
 import { registerPublicRoutes } from './src/routes/public.js';
 import { registerReminderRoutes } from './src/routes/reminders.js';
 import { registerReservationRoutes } from './src/routes/reservations.js';
 import { registerSettingRoutes } from './src/routes/settings.js';
-import { registerVisitorRoutes } from './src/routes/visitor.js';
-import { seedDemo } from './src/demo.js';
+import { registerWalletRoutes } from './src/routes/wallets.js';
 import { seedDatabase } from './src/seed.js';
 
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -55,23 +57,25 @@ export function createAppServer({
   dbPath = path.join(ROOT_DIR, 'data', 'furvice.db'),
   uploadsDir = path.join(ROOT_DIR, 'uploads'),
   publicDir = path.join(ROOT_DIR, 'public'),
-  logoPath = path.join(ROOT_DIR, 'logo.jpg'),
-  google = googleConfigFromEnv(),
-  seed = seedDatabase
+  logoPath = path.join(ROOT_DIR, 'logo.jpg')
 } = {}) {
   const db = createDb(dbPath);
-  seed(db);
+  seedDatabase(db);
+  prepareDemoCats(db);
 
   const router = new Router();
   registerAuthRoutes(router);
+  registerAccountRoutes(router);
   registerAdminRoutes(router);
   registerPublicRoutes(router);
-  registerVisitorRoutes(router);
-  registerGroupRoutes(router);
+  registerBreedRoutes(router);
+  registerLitterRoutes(router);
   registerCatRoutes(router);
+  registerPregnancyRoutes(router);
   registerReservationRoutes(router);
   registerFinanceRoutes(router);
-  registerMoneyRoutes(router);
+  registerPlanningRoutes(router);
+  registerWalletRoutes(router);
   registerReminderRoutes(router);
   registerSettingRoutes(router);
 
@@ -98,8 +102,7 @@ export function createAppServer({
           user,
           params: matched.params,
           query: parsed.searchParams,
-          uploadsDir,
-          google
+          uploadsDir
         });
         return;
       }
@@ -112,9 +115,7 @@ export function createAppServer({
 
       if (pathname.startsWith('/uploads/')) {
         const rel = pathname.slice('/uploads/'.length);
-        // Cat photos sit directly in this folder. Receipts live in a subfolder that is
-        // never served here, only through the signed-in attachments route.
-        if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9]+$/.test(rel) || !sendStaticFile(res, uploadsDir, rel)) {
+        if (!rel || !sendStaticFile(res, uploadsDir, rel)) {
           sendError(res, 404, 'Uploaded file not found.');
         }
         return;
@@ -160,20 +161,14 @@ export function createAppServer({
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  try {
-    process.loadEnvFile(path.join(ROOT_DIR, '.env'));
-  } catch {
-    // .env is optional
-  }
   const port = Number(process.env.PORT || 3000);
   const host = process.env.HOST || '127.0.0.1';
-  const server = createAppServer({ seed: seedDemo });
+  const server = createAppServer();
   server.listen(port, host, () => {
-    console.log(`Furvice listening on http://${host}:${port}`);
+    console.log(`Furvice (Hannya Cattery) listening on http://${host}:${port}`);
     console.log('Demo Accounts:');
     console.log('  Co-Owner 1: hannah / hannya2026');
     console.log('  Co-Owner 2: claire / hannya2026');
     console.log('  Superuser:  admin  / admin2026');
-    console.log('  Visitor:    visitor / visitor2026');
   });
 }

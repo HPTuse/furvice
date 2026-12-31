@@ -1,6 +1,5 @@
-import { getUserById, requireAuth, requireOwner } from '../auth.js';
+import { requireAuth, requireOwner } from '../auth.js';
 import { readJsonBody, sendError, sendJson } from '../http.js';
-import { TERM_FIELDS, getTermsRow } from '../terms.js';
 import { cleanText } from '../validators.js';
 
 export function registerSettingRoutes(router) {
@@ -19,8 +18,6 @@ export function registerSettingRoutes(router) {
 
     const displayName = body.display_name !== undefined ? cleanText(body.display_name, 100) : ctx.user.display_name;
     if (!displayName) return sendError(ctx.res, 400, 'Display name cannot be blank.');
-    const catteryName = body.cattery_name !== undefined ? cleanText(body.cattery_name, 100) : ctx.user.cattery_name;
-    if (!catteryName) return sendError(ctx.res, 400, 'Cattery name cannot be blank.');
 
     const rehomingMinDays = body.rehoming_min_days !== undefined ? Number(body.rehoming_min_days) : ctx.user.rehoming_min_days;
     const foodRefillDays = body.food_refill_days !== undefined ? Number(body.food_refill_days) : ctx.user.food_refill_days;
@@ -45,13 +42,12 @@ export function registerSettingRoutes(router) {
 
     ctx.db.prepare(`
       UPDATE users SET
-        display_name = ?, cattery_name = ?, rehoming_min_days = ?, strict_rehoming_age = ?,
+        display_name = ?, rehoming_min_days = ?, strict_rehoming_age = ?,
         food_refill_days = ?, litter_refill_days = ?,
         pickup_area_note = ?, contact_messenger = ?, contact_phone = ?
       WHERE id = ?
     `).run(
       displayName,
-      catteryName,
       rehomingMinDays,
       strictRehomingAge,
       foodRefillDays,
@@ -62,29 +58,55 @@ export function registerSettingRoutes(router) {
       ctx.user.id
     );
 
-    sendJson(ctx.res, 200, { settings: getUserById(ctx.db, ctx.user.id) });
+    const updated = ctx.db.prepare(`
+      SELECT id, username, display_name, cattery_name, role, is_active,
+             rehoming_min_days, strict_rehoming_age, food_refill_days, litter_refill_days,
+             pickup_area_note, contact_messenger, contact_phone, created_at
+      FROM users WHERE id = ?
+    `).get(ctx.user.id);
+
+    sendJson(ctx.res, 200, { settings: updated });
   });
 
   router.add('PATCH', '/api/terms', async (ctx) => {
     if (!requireAuth(ctx)) return;
-    if (ctx.user.role === 'visitor') return sendError(ctx.res, 403, 'Visitors cannot change meetup terms.');
-    const existing = getTermsRow(ctx.db, ctx.user.role === 'owner' ? ctx.user.id : null);
+    const existing = ctx.db.prepare('SELECT * FROM cattery_terms WHERE id = 1').get();
     if (!existing) return sendError(ctx.res, 404, 'Terms record missing.');
 
     const body = await readJsonBody(ctx.req);
-    const values = [];
-    for (const field of TERM_FIELDS) {
-      const val = body[field] !== undefined ? cleanText(body[field], 500) : existing[field];
-      if (body[field] !== undefined && !val) return sendError(ctx.res, 400, `Field ${field} cannot be empty.`);
-      values.push(val);
+    const fields = {
+      meetup_hours: body.meetup_hours !== undefined ? cleanText(body.meetup_hours, 200) : existing.meetup_hours,
+      meetup_days: body.meetup_days !== undefined ? cleanText(body.meetup_days, 200) : existing.meetup_days,
+      service_areas: body.service_areas !== undefined ? cleanText(body.service_areas, 400) : existing.service_areas,
+      delivery_fee_notes: body.delivery_fee_notes !== undefined ? cleanText(body.delivery_fee_notes, 400) : existing.delivery_fee_notes,
+      rescheduling_policy: body.rescheduling_policy !== undefined ? cleanText(body.rescheduling_policy, 500) : existing.rescheduling_policy,
+      handover_checklist: body.handover_checklist !== undefined ? cleanText(body.handover_checklist, 500) : existing.handover_checklist,
+      off_platform_contact: body.off_platform_contact !== undefined ? cleanText(body.off_platform_contact, 240) : existing.off_platform_contact
+    };
+
+    for (const [k, val] of Object.entries(fields)) {
+      if (!val) return sendError(ctx.res, 400, `Field ${k} cannot be empty.`);
     }
 
     ctx.db.prepare(`
-      UPDATE cattery_terms SET ${TERM_FIELDS.map((f) => `${f} = ?`).join(', ')}, updated_by = ?, updated_at = ?
-      WHERE id = ?
-    `).run(...values, ctx.user.id, new Date().toISOString(), existing.id);
+      UPDATE cattery_terms SET
+        meetup_hours = ?, meetup_days = ?, service_areas = ?, delivery_fee_notes = ?,
+        rescheduling_policy = ?, handover_checklist = ?, off_platform_contact = ?,
+        updated_by = ?, updated_at = ?
+      WHERE id = 1
+    `).run(
+      fields.meetup_hours,
+      fields.meetup_days,
+      fields.service_areas,
+      fields.delivery_fee_notes,
+      fields.rescheduling_policy,
+      fields.handover_checklist,
+      fields.off_platform_contact,
+      ctx.user.id,
+      new Date().toISOString()
+    );
 
-    const updated = ctx.db.prepare('SELECT * FROM cattery_terms WHERE id = ?').get(existing.id);
+    const updated = ctx.db.prepare('SELECT * FROM cattery_terms WHERE id = 1').get();
     sendJson(ctx.res, 200, { terms: updated });
   });
 }

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="105 70 290 250"><defs><linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FFF7F2"/><stop offset="1" stop-color="#F6D3C5"/></linearGradient><linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#F8B7A2"/><stop offset="1" stop-color="#EA8F78"/></linearGradient><linearGradient id="c" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#F6C3B2"/><stop offset="1" stop-color="#E79D88"/></linearGradient></defs><g stroke="#96493A" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round" fill="none">
+<g transform="translate(152 288) rotate(-46.6)">
+<rect x="8" y="-10" width="52" height="20" rx="3" fill="url(#a)"/>
+<rect x="-9" y="-28" width="18" height="56" rx="8" fill="url(#c)"/>
+<path d="M196 0H266" stroke-width="6"/>
+<rect x="172" y="-14" width="16" height="28" rx="4" fill="url(#c)"/>
+<rect x="186" y="-8" width="14" height="16" rx="3" fill="url(#c)"/>
+<rect x="62" y="-29" width="112" height="58" rx="9" fill="url(#a)" stroke="none"/>
+<path d="M110 -29H165A9 9 0 0 1 174 -20V20A9 9 0 0 1 165 29H110Z" fill="url(#b)" stroke="none"/>
+<path d="M64 14H172V21A9 9 0 0 1 164 29H72A9 9 0 0 1 64 21Z" fill="#C96A55" opacity=".28" stroke="none"/>
+<rect x="62" y="-29" width="112" height="58" rx="9" />
+<path d="M110 -29V29" stroke-width="6"/>
+<path d="M124 -28V-14M138 -28V-9M152 -28V-14" stroke-width="5"/>
+<path d="M76 -15H96" stroke="#fff" stroke-width="6"/>
+<rect x="50" y="-42" width="15" height="84" rx="7" fill="url(#c)"/>
+</g>
+<path d="M345 110C352 122 361 132 361 144A16 16 0 0 1 329 144C329 132 338 122 345 110Z" fill="url(#b)"/>
+<path d="M338 146A8 8 0 0 0 344 153" stroke="#fff" stroke-width="4.5"/>
+<path d="M310 208H350V220C350 224 364 228 364 240V296A12 12 0 0 1 352 308H308A12 12 0 0 1 296 296V240C296 228 310 224 310 220Z" fill="url(#a)"/>
+<path d="M297 246H363V286H297Z" fill="url(#b)" stroke="none"/>
+<path d="M296 246H364M296 286H364" stroke-width="5.5"/>
+<path d="M330 277C318 269 318 258 324.500 257C328 256.500 330 260 330 261C330 260 332 256.500 335.500 257C342 258 342 269 330 277Z" fill="#FFF7F2" stroke="none"/>
+<rect x="301" y="186" width="58" height="23" rx="8" fill="url(#c)"/>
+</g></svg>

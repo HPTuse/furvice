@@ -1,6 +1,7 @@
-import { openLayer, showLayerError } from '../layers.js';
+import { esc } from '../api.js';
+import { showErrorNotice } from '../notice.js';
 
-function loadImageElement(srcUrl) {
+export function loadImageElement(srcUrl) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
@@ -18,8 +19,7 @@ function sanitizeJpgFilename(rawName) {
   return `${base}.jpg`;
 }
 
-/** Crop, rotate and frame a photo. onConfirm receives { filename, data_base64 }. */
-export function openPhotoEditor({ source, filename, catName, onConfirm }) {
+export function openPhotoEditorModal({ slotEl, source, filename, catName, onConfirm, onCancel }) {
   let objectUrl = null;
   const isFile = source instanceof File || source instanceof Blob;
   const imgSrc = isFile ? (objectUrl = URL.createObjectURL(source)) : source;
@@ -33,22 +33,28 @@ export function openPhotoEditor({ source, filename, catName, onConfirm }) {
   let panY = 0;
   let img = null;
 
-  const layer = openLayer({
-    title: 'Crop Photo',
-    onClose: () => {
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    },
-    body: `
-        <p class="muted">Drag the photo to choose what shows.</p>
+  slotEl.innerHTML = `
+    <div class="modal-backdrop" id="crop-backdrop">
+      <div class="modal-box" style="max-width:680px;">
+        <div class="modal-header">
+          <div>
+            <h2 style="font-size:24px;">Crop &amp; Rotate Photo — ${esc(catName)}</h2>
+            <p class="muted" style="margin:4px 0 0 0; font-size:13px;">Drag image to reposition inside the 4:3 catalog frame.</p>
+          </div>
+          <button type="button" id="crop-cancel-btn" class="btn btn-quiet btn-sm">Cancel</button>
+        </div>
+
+        <div id="crop-error"></div>
+
         <div class="crop-stage">
           <canvas id="crop-canvas" width="960" height="720" class="crop-canvas"></canvas>
         </div>
 
         <div class="crop-toolbar">
-          <button type="button" id="crop-rot-left" class="btn btn-quiet btn-sm">Rotate Left</button>
-          <button type="button" id="crop-rot-right" class="btn btn-quiet btn-sm">Rotate Right</button>
+          <button type="button" id="crop-rot-left" class="btn btn-quiet btn-sm">Rotate -90&deg;</button>
+          <button type="button" id="crop-rot-right" class="btn btn-quiet btn-sm">Rotate +90&deg;</button>
           <button type="button" id="crop-flip-x" class="btn btn-quiet btn-sm">Flip</button>
-          <button type="button" id="crop-fit-mode" class="btn btn-quiet btn-sm">Fit Whole Photo</button>
+          <button type="button" id="crop-fit-mode" class="btn btn-quiet btn-sm">Mode: Fill 4:3</button>
           <button type="button" id="crop-reset" class="btn btn-quiet btn-sm">Reset</button>
         </div>
 
@@ -57,11 +63,13 @@ export function openPhotoEditor({ source, filename, catName, onConfirm }) {
           <input type="range" id="crop-zoom" min="1" max="3" step="0.02" value="1" />
         </div>
 
-        <div class="layer-buttons">
-          <button type="button" id="crop-apply-btn" class="btn btn-primary" disabled>Use Photo</button>
+        <div style="margin-top:20px; display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap;">
+          <button type="button" id="crop-cancel-bottom" class="btn btn-quiet">Cancel</button>
+          <button type="button" id="crop-apply-btn" class="btn btn-primary" disabled>Apply &amp; Upload</button>
         </div>
-    `
-  });
+      </div>
+    </div>
+  `;
 
   const canvas = document.getElementById('crop-canvas');
   const ctx = canvas.getContext('2d');
@@ -69,6 +77,15 @@ export function openPhotoEditor({ source, filename, catName, onConfirm }) {
   const zoomValEl = document.getElementById('crop-zoom-val');
   const fitModeBtn = document.getElementById('crop-fit-mode');
   const applyBtn = document.getElementById('crop-apply-btn');
+  const errEl = document.getElementById('crop-error');
+
+  function cleanup() {
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl);
+      objectUrl = null;
+    }
+    slotEl.innerHTML = '';
+  }
 
   function clampPan(w, h) {
     if (!img) return;
@@ -125,7 +142,7 @@ export function openPhotoEditor({ source, filename, catName, onConfirm }) {
     }
     ctx.restore();
     zoomValEl.textContent = zoom.toFixed(2);
-    fitModeBtn.textContent = fitMode === 'cover' ? 'Fit Whole Photo' : 'Fill the Frame';
+    fitModeBtn.textContent = fitMode === 'cover' ? 'Mode: Fill 4:3' : 'Mode: Fit Whole';
   }
 
   let dragging = false;
@@ -202,15 +219,27 @@ export function openPhotoEditor({ source, filename, catName, onConfirm }) {
     redraw();
   });
 
-  applyBtn.addEventListener('click', () => {
+  const handleCancel = () => {
+    cleanup();
+    if (onCancel) onCancel();
+  };
+  document.getElementById('crop-cancel-btn').addEventListener('click', handleCancel);
+  document.getElementById('crop-cancel-bottom').addEventListener('click', handleCancel);
+
+  applyBtn.addEventListener('click', async () => {
     if (!img) return;
+    applyBtn.disabled = true;
+    applyBtn.textContent = 'Uploading...';
+
     const outCanvas = document.createElement('canvas');
     outCanvas.width = 1200;
     outCanvas.height = 900;
-    renderToCanvas(outCanvas.getContext('2d'), 1200, 900);
+    const outCtx = outCanvas.getContext('2d');
+    renderToCanvas(outCtx, 1200, 900);
     const dataUrl = outCanvas.toDataURL('image/jpeg', 0.88);
-    layer.close();
-    onConfirm({ filename: outFilename, data_base64: dataUrl });
+
+    cleanup();
+    await onConfirm({ filename: outFilename, data_base64: dataUrl });
   });
 
   loadImageElement(imgSrc)
@@ -220,6 +249,6 @@ export function openPhotoEditor({ source, filename, catName, onConfirm }) {
       redraw();
     })
     .catch((err) => {
-      showLayerError(layer, err.message);
+      showErrorNotice(errEl, err.message);
     });
 }

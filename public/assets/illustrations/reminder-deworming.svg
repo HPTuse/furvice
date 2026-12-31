@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="105 70 290 250"><defs><linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#A6D8C6"/><stop offset="1" stop-color="#86C2AE"/></linearGradient><linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#D9F0E6"/><stop offset="1" stop-color="#A9D8C7"/></linearGradient><linearGradient id="c" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#A9D7C6"/><stop offset="1" stop-color="#79B7A2"/></linearGradient><mask id="m" maskUnits="userSpaceOnUse" x="100" y="60" width="300" height="270"><path d="M100 60H400V330H100Z" fill="#fff"/><ellipse cx="250" cy="243" rx="26" ry="31" transform="rotate(-24 250 243)" fill="#000"/><ellipse cx="281" cy="212" rx="26.5" ry="32" transform="rotate(-8 281 212)" fill="#000"/><ellipse cx="318" cy="211" rx="26.5" ry="32" transform="rotate(8 318 211)" fill="#000"/><ellipse cx="349" cy="242" rx="26" ry="31" transform="rotate(24 349 242)" fill="#000"/><path d="M300 250C304.7 250 309.8 251.8 314 255C318.2 258.2 321 263.8 325 269C329 274.2 335.3 281.3 338 286C340.7 290.7 341.8 293.8 341 297C340.2 300.2 336.8 304 333 305C329.2 306 323.5 303.8 318 303C312.5 302.2 306 300 300 300C294 300 287.5 302.2 282 303C276.5 303.8 270.8 306 267 305C263.2 304 259.8 300.2 259 297C258.2 293.8 259.3 290.7 262 286C264.7 281.3 271 274.2 275 269C279 263.8 281.8 258.2 286 255C290.2 251.8 295.3 250 300 250Z" fill="#000" stroke="#000" stroke-width="26" stroke-linejoin="round"/></mask></defs><g stroke="#46786A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none">
+<g mask="url(#m)"><g transform="translate(234 190) rotate(-46)">
+<path d="M0 -51H72A51 51 0 0 1 72 51H0Z" fill="url(#a)" stroke="none"/>
+<path d="M0 -51H-72A51 51 0 0 0 -72 51H0Z" fill="url(#b)" stroke="none"/>
+<path d="M-72 51H72A51 51 0 0 0 119 20C104 34 84 34 60 34H-74C-92 34 -106 32 -117 22A51 51 0 0 0 -72 51Z" fill="#5E9C88" opacity=".3" stroke="none"/>
+<rect x="-123" y="-51" width="246" height="102" rx="51" />
+<path d="M0 -51V51" />
+<path d="M58 -31H76C87 -31 95 -25 99 -16" stroke="#fff" opacity=".85" stroke-width="7"/>
+<path d="M-82 -31H-48" stroke="#fff" opacity=".85" stroke-width="7"/>
+</g></g>
+<ellipse cx="250" cy="243" rx="13" ry="18" transform="rotate(-24 250 243)" fill="url(#c)"/>
+<ellipse cx="281" cy="212" rx="13.5" ry="19" transform="rotate(-8 281 212)" fill="url(#c)"/>
+<ellipse cx="318" cy="211" rx="13.5" ry="19" transform="rotate(8 318 211)" fill="url(#c)"/>
+<ellipse cx="349" cy="242" rx="13" ry="18" transform="rotate(24 349 242)" fill="url(#c)"/>
+<path d="M300 250C304.7 250 309.8 251.8 314 255C318.2 258.2 321 263.8 325 269C329 274.2 335.3 281.3 338 286C340.7 290.7 341.8 293.8 341 297C340.2 300.2 336.8 304 333 305C329.2 306 323.5 303.8 318 303C312.5 302.2 306 300 300 300C294 300 287.5 302.2 282 303C276.5 303.8 270.8 306 267 305C263.2 304 259.8 300.2 259 297C258.2 293.8 259.3 290.7 262 286C264.7 281.3 271 274.2 275 269C279 263.8 281.8 258.2 286 255C290.2 251.8 295.3 250 300 250Z" fill="url(#c)"/>
+</g></svg>

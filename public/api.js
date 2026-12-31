@@ -49,68 +49,17 @@ export function todayLocal() {
   return `${y}-${m}-${day}`;
 }
 
-// Money is typed as plain text ("1,250.50"), so there are no up/down steppers.
-export const MONEY_INPUT = 'type="text" inputmode="decimal" autocomplete="off" pattern="[0-9,]+([.][0-9]{1,2})?" title="Numbers only, for example 1250 or 1,250.50"';
+// For the owner's own pages. Pages for visitors leave a missing breed out.
+export const breedLabel = (name) => name || 'Unassigned';
 
-export function parseMoney(raw) {
-  const text = String(raw ?? '').replaceAll(',', '').trim();
-  return text === '' ? null : Number(text);
-}
-
-export function readFileAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
-    reader.readAsDataURL(file);
-  });
-}
-
-const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/** "2026-05-04" becomes "4 May 2026", and "2026-05" becomes "May 2026" */
-export function formatDate(iso) {
-  const [y, m, d] = String(iso || '').split('-').map(Number);
-  if (!y || !m) return '';
-  return `${d ? `${d} ` : ''}${SHORT_MONTHS[m - 1]} ${y}`;
-}
-
-export function shortMonth(iso) {
-  return SHORT_MONTHS[Number(iso.split('-')[1]) - 1];
-}
-
-export function getFlag(key) {
-  try {
-    return window.localStorage.getItem(key) === '1';
-  } catch {
-    return false;
-  }
-}
-
-export function saveFlag(key, on) {
-  try {
-    window.localStorage.setItem(key, on ? '1' : '0');
-  } catch {
-    // ignore storage restrictions
-  }
-}
-
-export function renderSwitch(id, label, on) {
-  return `<button type="button" class="switch" id="${id}" role="switch" aria-checked="${on ? 'true' : 'false'}"><span class="switch-track"></span>${label}</button>`;
-}
-
-// Small square used in lists and group cards
-export function renderThumb(cat) {
-  return cat.photo_path
-    ? `<span class="thumb"><img src="${esc(cat.photo_path)}" alt="" loading="lazy" /></span>`
-    : '<span class="thumb thumb-empty">No photo</span>';
-}
+// "Passed Away" -> "passed-away", for class names
+export const statusKey = (status) => status.toLowerCase().replaceAll(' ', '-');
 
 export function renderPhotoBox(cat) {
   if (cat.photo_path) {
     return `<div class="photo-frame"><img src="${esc(cat.photo_path)}" alt="${esc(cat.name)}" /></div>`;
   }
-  const label = cat.placeholder_label || `Photo Placeholder — ${cat.name} (${cat.breed_name || ''})`;
+  const label = cat.placeholder_label || `Photo Placeholder — ${cat.name}${cat.breed_name ? ` (${cat.breed_name})` : ''}`;
   return `<div class="photo-frame"><div class="photo-placeholder">${esc(label)}</div></div>`;
 }
 

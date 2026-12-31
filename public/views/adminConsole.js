@@ -1,4 +1,5 @@
 import { apiFetch, esc } from '../api.js';
+import { bindNotice, renderNotice } from '../notice.js';
 
 export async function renderAdminConsole({ root }) {
   let feedback = null;
@@ -14,18 +15,19 @@ export async function renderAdminConsole({ root }) {
 
     root.innerHTML = `
       <div class="container section-compact">
-        ${feedback ? `<div class="notice ${feedback.ok ? 'notice-success' : 'notice-error'}">${esc(feedback.msg)}</div>` : ''}
+        ${renderNotice(feedback)}
 
         <div style="padding-bottom:24px; border-bottom:1px solid var(--border-hairline);">
-          <h1 style="font-size:32px;">Accounts</h1>
+          <h1 style="font-size:32px;">Platform Administration</h1>
           <p class="muted" style="margin:6px 0 0 0;">
-            Add or deactivate cattery accounts and set the default meetup terms. You cannot see any cattery's cats, reservations or finances here.
+            Provision co-owner accounts under Hannya Cattery and maintain shared public terms.
+            Per privacy rules, superusers cannot access any co-owner's cats, reservations, or financial records.
           </p>
         </div>
 
         <div class="split-50-50" style="padding:28px 0;">
           <div>
-            <h2 style="font-size:22px; margin-bottom:12px;">Cattery &amp; Admin Accounts</h2>
+            <h2 style="font-size:22px; margin-bottom:12px;">Co-Owner &amp; Admin Accounts</h2>
             <div class="table-wrap">
               <table>
                 <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th>Action</th></tr></thead>
@@ -33,7 +35,7 @@ export async function renderAdminConsole({ root }) {
                   ${accounts.map((a) => `
                     <tr>
                       <td class="tabular"><strong>${esc(a.username)}</strong></td>
-                      <td>${esc(a.display_name)}<br><span class="muted" style="font-size:12px;">${esc([a.cattery_name, a.google_email].filter(Boolean).join(', '))}</span></td>
+                      <td>${esc(a.display_name)}<br><span class="muted" style="font-size:12px;">${esc(a.cattery_name)}</span></td>
                       <td>${esc(a.role)}</td>
                       <td>${a.is_active ? '<span class="positive">Active</span>' : '<span class="negative">Inactive</span>'}</td>
                       <td>
@@ -48,19 +50,15 @@ export async function renderAdminConsole({ root }) {
             </div>
 
             <form id="create-owner-form" class="form-panel" style="margin-top:24px;">
-              <h3 style="font-size:20px; margin-bottom:14px;">Add a Cattery Account</h3>
+              <h3 style="font-size:20px; margin-bottom:14px;">Add New Co-Owner Account</h3>
               <div class="form-grid">
                 <div class="field">
                   <label>Username *</label>
-                  <input type="text" id="co-user" required />
+                  <input type="text" id="co-user" required placeholder="e.g., sister_mae" />
                 </div>
                 <div class="field">
                   <label>Display Name *</label>
                   <input type="text" id="co-name" required placeholder="Full Name" />
-                </div>
-                <div class="field">
-                  <label for="co-cattery">Cattery Name *</label>
-                  <input type="text" id="co-cattery" required maxlength="100" />
                 </div>
                 <div class="field">
                   <label>Initial Password *</label>
@@ -71,12 +69,12 @@ export async function renderAdminConsole({ root }) {
                   <input type="text" id="co-area" placeholder="e.g., Pasig / Ortigas" />
                 </div>
               </div>
-              <button type="submit" class="btn btn-primary btn-sm" style="margin-top:14px;">Create Account</button>
+              <button type="submit" class="btn btn-primary btn-sm" style="margin-top:14px;">Create Co-Owner</button>
             </form>
           </div>
 
           <form id="admin-terms-form" class="form-panel">
-            <h2 style="font-size:22px; margin-bottom:14px;">Default Meetup &amp; Delivery Terms</h2>
+            <h2 style="font-size:22px; margin-bottom:14px;">Shared Meetup &amp; Delivery Terms</h2>
             <div class="form-grid">
               <div class="field full">
                 <label>Meetup Hours</label>
@@ -108,6 +106,7 @@ export async function renderAdminConsole({ root }) {
         </div>
       </div>
     `;
+    bindNotice(root, () => { feedback = null; });
 
     root.querySelectorAll('.toggle-owner-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
@@ -133,12 +132,11 @@ export async function renderAdminConsole({ root }) {
           body: {
             username: document.getElementById('co-user').value.trim(),
             display_name: document.getElementById('co-name').value.trim(),
-            cattery_name: document.getElementById('co-cattery').value.trim(),
             password: document.getElementById('co-pass').value,
             pickup_area_note: document.getElementById('co-area').value.trim()
           }
         });
-        feedback = { ok: true, msg: 'Account created.' };
+        feedback = { ok: true, msg: 'New co-owner created.' };
       } catch (err) {
         feedback = { ok: false, msg: err.message };
       }

@@ -1,24 +1,32 @@
 import { requireOwner } from '../auth.js';
-import { sendJson } from '../http.js';
-import { accountBalances, runDuePayments } from '../ledger.js';
-import { listBudgets, listDebts, listPlans } from './money.js';
+import { readJsonBody, sendError, sendJson } from '../http.js';
 import { addDaysIso, daysBetween, roundMoney, todayIso } from '../validators.js';
 
+// An alert with an "alert" name can be closed. It stays closed while its "state" is the same.
+function withoutClosed(ctx, alerts) {
+  const closed = new Map(ctx.db.prepare('SELECT alert, state FROM closed_alerts WHERE owner_id = ?')
+    .all(ctx.user.id).map((row) => [row.alert, row.state]));
+  return alerts.filter(({ alert, state }) => {
+    if (!closed.has(alert)) return true;
+    // A refill alert needs a later refill, not only a voided or corrected one
+    return alert.startsWith('supply:') ? state > closed.get(alert) : state !== closed.get(alert);
+  });
+}
+
 export function registerReminderRoutes(router) {
-  router.add('GET', '/api/owner/reminders', async (ctx) => {
-    if (!requireOwner(ctx)) return;
-    runDuePayments(ctx.db, ctx.user.id);
+  function findAlerts(ctx) {
     const today = todayIso();
     const weekAhead = addDaysIso(today, 7);
 
     // 1. Health Schedules (latest due date per cat + log_type + title)
     const healthRows = ctx.db.prepare(`
       SELECT h.id, h.cat_id, h.log_type, h.title, h.administered_date, h.next_due_date,
-             c.name AS cat_name, c.status AS cat_status
+             c.name AS cat_name, c.cat_code, c.photo_path, c.icon, c.status AS cat_status
       FROM health_logs h
       JOIN cats c ON c.id = h.cat_id
       WHERE h.owner_id = ? AND h.next_due_date IS NOT NULL
-        AND c.status != 'Rehomed'
+        AND h.done_at IS NULL
+        AND c.status NOT IN ('Rehomed', 'Passed Away')
         AND h.next_due_date <= ?
       ORDER BY h.next_due_date ASC
     `).all(ctx.user.id, weekAhead);
@@ -32,7 +40,7 @@ export function registerReminderRoutes(router) {
     // 2. Weekly Unpaid Reservations (first reminder at 7 days from reserved_at, then weekly)
     const resRows = ctx.db.prepare(`
       SELECT r.id, r.cat_id, r.buyer_name, r.buyer_contact, r.agreed_price_php,
-             r.reserved_at, r.release_date, c.name AS cat_name
+             r.reserved_at, r.release_date, c.name AS cat_name, c.cat_code, c.photo_path, c.icon
       FROM reservations r
       JOIN cats c ON c.id = r.cat_id
       WHERE r.owner_id = ? AND r.status = 'Confirmed'
@@ -50,9 +58,14 @@ export function registerReminderRoutes(router) {
       const daysElapsed = daysBetween(r.reserved_at, today);
       if (balance > 0 && daysElapsed >= 7) {
         unpaidReservations.push({
+          alert: `unpaid:${r.id}`,
+          state: String(Math.floor(daysElapsed / 7)),
           reservation_id: r.id,
           cat_id: r.cat_id,
           cat_name: r.cat_name,
+          cat_code: r.cat_code,
+          photo_path: r.photo_path,
+          icon: r.icon,
           buyer_name: r.buyer_name,
           buyer_contact: r.buyer_contact,
           reserved_at: r.reserved_at,
@@ -90,7 +103,7 @@ export function registerReminderRoutes(router) {
           days_since: daysSince,
           interval_days: ctx.user.food_refill_days,
           urgency: daysSince > ctx.user.food_refill_days ? 'Overdue' : 'Due Soon',
-          message: `Last food refill logged ${daysSince} days ago.`
+          message: `Last food refill logged ${daysSince} days ago (${lastFood.last_date}).`
         });
       }
     }
@@ -119,7 +132,7 @@ export function registerReminderRoutes(router) {
           days_since: daysSince,
           interval_days: ctx.user.litter_refill_days,
           urgency: daysSince > ctx.user.litter_refill_days ? 'Overdue' : 'Due Soon',
-          message: `Last potty litter refill logged ${daysSince} days ago.`
+          message: `Last potty litter refill logged ${daysSince} days ago (${lastLitter.last_date}).`
         });
       }
     }
@@ -128,7 +141,7 @@ export function registerReminderRoutes(router) {
     const releaseRows = ctx.db.prepare(`
       SELECT r.id AS reservation_id, r.cat_id, r.buyer_name, r.buyer_contact,
              r.release_date, r.release_time, r.meetup_location,
-             c.name AS cat_name
+             c.name AS cat_name, c.cat_code, c.photo_path, c.icon
       FROM reservations r
       JOIN cats c ON c.id = r.cat_id
       WHERE r.owner_id = ? AND r.status = 'Confirmed' AND r.release_date IS NOT NULL
@@ -138,39 +151,44 @@ export function registerReminderRoutes(router) {
 
     const upcomingReleases = releaseRows.map((rel) => ({
       ...rel,
+      alert: `release:${rel.reservation_id}`,
+      state: `${rel.release_date} ${rel.release_time || ''}`,
       days_until: daysBetween(today, rel.release_date),
       urgency: rel.release_date < today ? 'Overdue' : rel.release_date === today ? 'Today' : 'Upcoming'
     }));
 
-    // 5. Money: planned payments and debts due within 7 days, budgets and low accounts
-    const moneyAlerts = [
-      ...listPlans(ctx.db, ctx.user.id).filter((p) => p.next_date && p.next_date <= weekAhead).map((p) => ({
-        page: 'planned', title: p.name, date: p.next_date, amount_php: p.entry.amount_php,
-        urgency: p.next_date < today ? 'Overdue' : 'Due Soon',
-        message: p.entry.tx_type === 'Income' ? 'Income to expect' : p.is_automatic && p.next_date >= today ? 'Recorded automatically' : 'Payment to confirm'
-      })),
-      ...listDebts(ctx.db, ctx.user.id).filter((d) => d.status === 'Open' && d.due_date && d.due_date <= weekAhead).map((d) => ({
-        page: 'debts', title: d.person, date: d.due_date, amount_php: d.left_php,
-        urgency: d.due_date < today ? 'Overdue' : 'Due Soon',
-        message: d.direction === 'Lent' ? 'Owes you' : 'You owe'
-      })),
-      ...listBudgets(ctx.db, ctx.user.id).filter((b) => !b.is_archived && b.days_left > 0 && b.status !== 'On Track').map((b) => ({
-        page: 'budgets', title: b.name, date: null, amount_php: b.status === 'Over Budget' ? -b.left_php : b.expected_php - b.amount_php,
-        urgency: b.status, message: b.status === 'Over Budget' ? 'Over budget by' : 'Likely to go over by'
-      })),
-      ...accountBalances(ctx.db, ctx.user.id)
-        .filter((a) => !a.is_archived && a.low_balance_php !== null && a.balance_php < a.low_balance_php).map((a) => ({
-          page: 'accounts', title: a.name, date: null, amount_php: a.balance_php, urgency: 'Low Balance', message: 'Balance is down to'
-        }))
-    ];
-
-    sendJson(ctx.res, 200, {
-      money: moneyAlerts,
+    return {
       health,
-      unpaid_reservations: unpaidReservations,
-      supply_refills: supplyRefills,
-      upcoming_releases: upcomingReleases,
-      total_count: moneyAlerts.length + health.length + unpaidReservations.length + supplyRefills.length + upcomingReleases.length
+      unpaid_reservations: withoutClosed(ctx, unpaidReservations),
+      supply_refills: withoutClosed(ctx, supplyRefills.map((sr) => ({
+        ...sr,
+        alert: `supply:${sr.supply}`,
+        state: sr.last_purchase_date || ''
+      }))),
+      upcoming_releases: withoutClosed(ctx, upcomingReleases)
+    };
+  }
+
+  router.add('GET', '/api/owner/reminders', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const found = findAlerts(ctx);
+    sendJson(ctx.res, 200, {
+      ...found,
+      total_count: Object.values(found).reduce((sum, list) => sum + list.length, 0)
     });
+  });
+
+  // Closes one of the owner's own open alerts. Nothing it is about is changed.
+  router.add('POST', '/api/owner/reminders/close', async (ctx) => {
+    if (!requireOwner(ctx)) return;
+    const { alert } = await readJsonBody(ctx.req);
+    const { unpaid_reservations, supply_refills, upcoming_releases } = findAlerts(ctx);
+    const open = [...unpaid_reservations, ...supply_refills, ...upcoming_releases].find((a) => a.alert === alert);
+    if (!open) return sendError(ctx.res, 404, 'Alert not found.');
+    ctx.db.prepare(`
+      INSERT INTO closed_alerts (owner_id, alert, state, closed_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT (owner_id, alert) DO UPDATE SET state = excluded.state, closed_at = excluded.closed_at
+    `).run(ctx.user.id, open.alert, open.state, new Date().toISOString());
+    sendJson(ctx.res, 200, { ok: true });
   });
 }

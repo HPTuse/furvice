@@ -1,0 +1,12 @@
+Where the sounds come from. All of them are free for any use (CC0 / public domain).
+They were cut, mixed and made softer for Furvice.
+
+income.mp3       money-register, SFX Kit by Wyzowl - https://github.com/wyzowl/sfx-kit
+expense.mp3      KerChing1, Retro Arcade Sounds by The Motion Monkey - https://github.com/lavenderdotpet/CC0-Public-Domain-Sounds
+                 money-coins-pour, SFX Kit by Wyzowl
+reservation.mp3  tone-ding-mid, SFX Kit by Wyzowl
+handover.mp3     notification-success-chime, SFX Kit by Wyzowl
+goal.mp3         money-coin-drop, SFX Kit by Wyzowl
+new-cat.mp3      Tiny Tito, Cat Meows by Ben Burnes - https://github.com/lavenderdotpet/CC0-Public-Domain-Sounds
+birth.mp3        cracker1 and cracker2, sound-cc0 by code4fukui - https://github.com/code4fukui/sound-cc0
+                 celebration-popper, celebration-confetti and celebration-fireworks, SFX Kit by Wyzowl
